@@ -495,6 +495,24 @@
   .modal-actions .btn{ min-width:110px; }
 
   #aiYesterdayReview [hidden]{ display:none !important; }
+
+  /* Compact specific-defect controls; the popup never participates in grid sizing. */
+  .ai-defect-controls{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:start;margin-bottom:16px;}
+  .ai-defect-controls .field{min-width:0;}
+  #aiVariationPicker .type-multi-control{flex-wrap:nowrap;height:38px;min-height:38px;}
+  #aiVariationPicker .type-multi-control input{min-width:0;width:0;flex:1;outline:none;}
+  #aiVariationToggle{border:0;background:transparent;color:var(--ink-soft);cursor:pointer;padding:4px 6px;font-size:14px;}
+  #aiVariationDefect{min-width:100%;width:max-content;max-width:min(390px,calc(100vw - 64px));}
+  #aiVariationDefect .type-multi-option{display:flex;align-items:center;gap:8px;margin:0;padding:9px 10px;text-transform:none;letter-spacing:normal;font-weight:500;font-size:12px;}
+  #aiVariationDefect .type-multi-option[hidden]{display:none;}
+  #aiVariationDefect input{flex:none;width:15px;height:15px;accent-color:var(--teal);}
+  #aiVariationDefect span{overflow-wrap:anywhere;}
+  #aiVariationSelected{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+  #aiVariationSelected:empty{display:none;}
+  #aiVariationShow{justify-self:start;grid-column:1/-1;}
+  @media(max-width:1050px){.ai-defect-controls{grid-template-columns:repeat(3,minmax(0,1fr));}}
+  @media(max-width:600px){.ai-defect-controls{grid-template-columns:repeat(2,minmax(0,1fr));}.ai-defect-controls .ai-defect-picker-field{grid-column:1/-1;}#aiVariationShow{width:100%;}}
+
 </style>
 </head>
 <body>
@@ -546,7 +564,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V26.11.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V29.11.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -718,6 +736,7 @@
         <div class="field"><label>Date From</label><input type="date" id="fDateFrom"></div>
         <div class="field"><label>Date To</label><input type="date" id="fDateTo"></div>
         <div class="field" style="position:relative;"><label>Type</label><input type="text" id="fType" autocomplete="off" placeholder="Any — e.g. *PVG--3-0450A58" title="Use * to match any characters. Example: *PVG--3-0450A58 combines matching types."><div id="filterTypeSuggest" class="suggest-list"></div></div>
+        <div class="field"><label>Type List (Optional)</label><div class="type-multi-select" id="dashboardTypeMultiSelect"><div class="type-multi-control" id="dashboardTypeMultiControl"><div id="dashboardTypeChips" style="display:contents;"></div><input type="text" id="dashboardTypeSearch" autocomplete="off" placeholder="Search and select types…"></div><div class="type-multi-options" id="dashboardTypeOptions"></div></div><div class="type-multi-hint">Select multiple types to include only those types in this dashboard.</div></div>
         <div class="field"><label>Texture</label><select id="fTexture">
           <option value="">All Textures</option>
           <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
@@ -1208,6 +1227,7 @@ function currentMonthStartISO(){
 }
 
 function init(){
+
   const now = new Date();
   document.getElementById('jDate').value = now.toISOString().slice(0,10);
   const yy = String(now.getFullYear()).slice(-2);
@@ -1395,6 +1415,7 @@ function wireEvents(){
   document.getElementById('fLot').addEventListener('input', applyFilters);
   document.getElementById('btnResetFilters').addEventListener('click', ()=>{
     ['fDateTo','fType','fLot'].forEach(id=>document.getElementById(id).value='');
+    clearDashboardTypeSelection();
     document.getElementById('fDateFrom').value = currentMonthStartISO();
     ['fTexture','fSize','fGL','fShift','fKiln','fSortingLine'].forEach(id=>document.getElementById(id).value='');
     applyFilters();
@@ -1568,6 +1589,7 @@ function wireTypeAutocomplete(){
   setupTypeAutocomplete('fType', 'filterTypeSuggest', ()=>{ autoFillTextureSizeFromType('f'); applyFilters(); });
   setupTypeAutocomplete('aType', 'analysisTypeSuggest', ()=>{ autoFillTextureSizeFromType('a'); applyAnalysisFilters(); });
   setupAnalysisTypeMultiSelect();
+  setupDashboardTypeMultiSelect();
 }
 
 /* DERIVED LOGIC — Size and Texture are read from the Type code, not user-entered */
@@ -2707,6 +2729,105 @@ function setupAnalysisTypeMultiSelect(){
   renderAnalysisTypeOptions();
 }
 
+let selectedDashboardTypes = new Set();
+
+function getSelectedDashboardTypes(){
+  return [...selectedDashboardTypes].sort((a,b)=>a.localeCompare(b));
+}
+
+function renderDashboardTypeOptions(){
+  const input = document.getElementById('dashboardTypeSearch');
+  const list = document.getElementById('dashboardTypeOptions');
+  if(!input || !list) return;
+  const q = input.value.trim().toUpperCase();
+  const options = getAllAnalysisTypeOptions().filter(type=>!q || type.toUpperCase().includes(q));
+  if(!options.length){
+    list.innerHTML = '<div class="type-multi-empty">No matching types found.</div>';
+    return;
+  }
+  list.replaceChildren();
+  options.forEach(type=>{
+    const label = document.createElement('label');
+    label.className = 'type-multi-option';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selectedDashboardTypes.has(type.toUpperCase());
+    checkbox.addEventListener('change', ()=>{
+      const key = type.toUpperCase();
+      if(checkbox.checked) selectedDashboardTypes.add(key);
+      else selectedDashboardTypes.delete(key);
+      renderDashboardTypeChips();
+      renderDashboardTypeOptions();
+      applyFilters();
+    });
+    const span = document.createElement('span');
+    span.textContent = type;
+    label.append(checkbox, span);
+    list.appendChild(label);
+  });
+}
+
+function renderDashboardTypeChips(){
+  const wrap = document.getElementById('dashboardTypeChips');
+  if(!wrap) return;
+  wrap.replaceChildren();
+  getSelectedDashboardTypes().forEach(type=>{
+    const chip = document.createElement('span');
+    chip.className = 'type-chip';
+    const label = document.createElement('span');
+    label.textContent = type;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Remove ' + type);
+    remove.textContent = '×';
+    remove.addEventListener('click', ()=>{
+      selectedDashboardTypes.delete(type);
+      renderDashboardTypeChips();
+      renderDashboardTypeOptions();
+      applyFilters();
+    });
+    chip.append(label, remove);
+    wrap.appendChild(chip);
+  });
+}
+
+function clearDashboardTypeSelection(){
+  selectedDashboardTypes.clear();
+  const search = document.getElementById('dashboardTypeSearch');
+  if(search) search.value = '';
+  renderDashboardTypeChips();
+  renderDashboardTypeOptions();
+}
+
+function setupDashboardTypeMultiSelect(){
+  const input = document.getElementById('dashboardTypeSearch');
+  const control = document.getElementById('dashboardTypeMultiControl');
+  const list = document.getElementById('dashboardTypeOptions');
+  if(!input || !control || !list || input.dataset.ready) return;
+  input.dataset.ready = '1';
+  input.addEventListener('focus', ()=>{
+    renderDashboardTypeOptions();
+    list.classList.add('show');
+  });
+  input.addEventListener('input', ()=>{
+    renderDashboardTypeOptions();
+    list.classList.add('show');
+  });
+  control.addEventListener('click', ()=>{
+    input.focus();
+    renderDashboardTypeOptions();
+    list.classList.add('show');
+  });
+  document.addEventListener('click', e=>{
+    if(!document.getElementById('dashboardTypeMultiSelect').contains(e.target)) list.classList.remove('show');
+  });
+  document.addEventListener('typeSuggestionsChanged', ()=>{
+    if(list.classList.contains('show')) renderDashboardTypeOptions();
+  });
+  renderDashboardTypeChips();
+  renderDashboardTypeOptions();
+}
+
 function getAnalysisFilterValues(){
   return {
     from: document.getElementById('aDateFrom').value,
@@ -3092,6 +3213,7 @@ function getFilterValues(){
     from: document.getElementById('fDateFrom').value,
     to: document.getElementById('fDateTo').value,
     type: document.getElementById('fType').value.trim().toUpperCase(),
+    types: getSelectedDashboardTypes(),
     texture: document.getElementById('fTexture').value,
     size: document.getElementById('fSize').value,
     gl: document.getElementById('fGL').value,
@@ -3108,7 +3230,9 @@ function applyFilters(){
   const filtered = list.filter(r=>{
     if(f.from && r.date < f.from) return false;
     if(f.to && r.date > f.to) return false;
-    if(!matchesTypeFilter(r.type, f.type)) return false;
+    if(f.types.length){
+      if(!f.types.includes(String(r.type || '').trim().toUpperCase())) return false;
+    }else if(!matchesTypeFilter(r.type, f.type)) return false;
     if(f.texture && r.texture !== f.texture) return false;
     if(f.size && r.size !== f.size) return false;
     if(f.gl && r.gl !== f.gl) return false;
@@ -3648,7 +3772,7 @@ const AI_VARIATION_ITEMS = [
 
 function renderAIVariationSetup(){
   const body = document.getElementById('aiResultBody');
-  const options = AI_VARIATION_ITEMS.map(item=>`<option value="${item.name}">${item.name}</option>`).join('');
+  const options = AI_VARIATION_ITEMS.map((item,i)=>`<label class="type-multi-option" data-defect-index="${i}"><input type="checkbox" value="${i}" class="ai-var-choice"><span>${item.name}</span></label>`).join('');
   body.innerHTML = `
     <div class="jobgrid filter-grid" style="margin-bottom:16px;">
       <div class="field" style="position:relative;">
@@ -3698,7 +3822,7 @@ function renderAIVariationSetup(){
         <option>SL05</option><option>SL06</option><option>SL07</option>
       </select></div>
     </div>
-    <div class="ai-variation-controls">
+    <div class="ai-defect-controls">
       <div class="field">
         <label>Date From</label>
         <input type="date" id="aiVariationDateFrom" value="${currentMonthStartISO()}">
@@ -3707,21 +3831,73 @@ function renderAIVariationSetup(){
         <label>Date To</label>
         <input type="date" id="aiVariationDateTo" value="${isoDaysAgo(0)}">
       </div>
-      <div class="field">
-        <label>Choose a defect</label>
-        <select id="aiVariationDefect"><option value="">Select a defect…</option>${options}</select>
+      <div class="field ai-defect-picker-field">
+        <label for="aiVariationSearch">Choose defects</label>
+        <div class="type-multi-select" id="aiVariationPicker">
+          <div class="type-multi-control" id="aiVariationControl">
+            <input type="search" id="aiVariationSearch" placeholder="Search and select…" autocomplete="off" aria-controls="aiVariationDefect" aria-expanded="false">
+            <button type="button" id="aiVariationToggle" aria-label="Toggle defect options" aria-expanded="false">▾</button>
+          </div>
+          <div class="type-multi-options" id="aiVariationDefect">${options}<div id="aiVariationEmpty" class="type-multi-empty" hidden>No matching defects.</div></div>
+        </div>
       </div>
+      <div class="field"><label>Chart view</label><select id="aiVariationMode"><option value="individual">Individual defects</option><option value="combined">Combined selected defects</option><option value="both">Individual + combined</option></select></div>
+      <div class="field"><label>Defect impact</label><select id="aiVariationGrade"><option value="total">C Grade + Damage</option><option value="c">C Grade only</option><option value="dam">Damage only</option></select>
+      </div>
+      <div id="aiVariationSelected" aria-live="polite"></div>
       <button class="btn primary" id="aiVariationShow">Show Chart</button>
     </div>
     <div id="aiVariationChartWrap"></div>`;
 
   setupTypeAutocomplete('aiVarType', 'aiVarTypeSuggest', ()=>{});
 
-  document.getElementById('aiVariationShow').addEventListener('click', ()=>{
-    const name = document.getElementById('aiVariationDefect').value;
-    if(!name){ alert('Please select a defect first.'); return; }
-    renderAIVariationChart(name);
-  });
+  const choices = ()=>[...body.querySelectorAll('.ai-var-choice:checked')].map(el=>AI_VARIATION_ITEMS[Number(el.value)].name);
+  const picker=body.querySelector('#aiVariationPicker');
+  const search=body.querySelector('#aiVariationSearch');
+  const dropdown=body.querySelector('#aiVariationDefect');
+  const toggle=body.querySelector('#aiVariationToggle');
+  const selected=body.querySelector('#aiVariationSelected');
+  const setOpen=open=>{
+    dropdown.classList.toggle('show',open);
+    search.setAttribute('aria-expanded',String(open));
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?'▴':'▾';
+  };
+  const filter=()=>{
+    const q=search.value.trim().toLowerCase();
+    let matches=0;
+    dropdown.querySelectorAll('[data-defect-index]').forEach(el=>{
+      el.hidden=!AI_VARIATION_ITEMS[Number(el.dataset.defectIndex)].name.toLowerCase().includes(q);
+      if(!el.hidden) matches++;
+    });
+    body.querySelector('#aiVariationEmpty').hidden=matches!==0;
+  };
+  const refreshSelection=()=>{
+    const checked=[...dropdown.querySelectorAll('.ai-var-choice:checked')];
+    selected.replaceChildren();
+    search.placeholder=checked.length?checked.length+' selected':'Search and select…';
+    checked.forEach(el=>{
+      const chip=document.createElement('span');chip.className='type-chip';
+      const label=document.createElement('span');label.textContent=AI_VARIATION_ITEMS[Number(el.value)].name;
+      const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Remove '+label.textContent);
+      remove.addEventListener('click',()=>{el.checked=false;refreshSelection();});
+      chip.append(label,remove);selected.append(chip);
+    });
+  };
+  search.addEventListener('focus',()=>setOpen(true));
+  search.addEventListener('click',()=>setOpen(true));
+  search.addEventListener('input',()=>{filter();setOpen(true);});
+  toggle.addEventListener('click',()=>setOpen(!dropdown.classList.contains('show')));
+  dropdown.addEventListener('change',refreshSelection);
+  picker.addEventListener('focusout',e=>{if(!picker.contains(e.relatedTarget))setOpen(false);});
+  picker.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();search.focus();setOpen(false);}});
+  if(renderAIVariationSetup.outsideHandler)document.removeEventListener('pointerdown',renderAIVariationSetup.outsideHandler);
+  renderAIVariationSetup.outsideHandler=e=>{if(!picker.contains(e.target))setOpen(false);};
+  document.addEventListener('pointerdown',renderAIVariationSetup.outsideHandler);
+  refreshSelection();
+  const show=()=>{const names=choices();if(!names.length){alert('Please select at least one defect.');return;}renderAIVariationChart(names);};
+  body.querySelector('#aiVariationShow').addEventListener('click',show);
+  ['aiVariationMode','aiVariationGrade'].forEach(id=>body.querySelector('#'+id).addEventListener('change',()=>{if(choices().length)show();}));
 }
 
 function getAIVariationFilters(){
@@ -3737,10 +3913,14 @@ function getAIVariationFilters(){
   };
 }
 
-async function renderAIVariationChart(itemName){
+async function renderAIVariationChart(itemNames){
   const wrap = document.getElementById('aiVariationChartWrap');
+  const requestId = String((Number(wrap.dataset.requestId)||0)+1);
+  wrap.dataset.requestId = requestId;
   wrap.innerHTML = '<div class="ai-loading">Loading…</div>';
-  const item = AI_VARIATION_ITEMS.find(x=>x.name===itemName);
+  const items = AI_VARIATION_ITEMS.filter(x=>itemNames.includes(x.name));
+  const mode = document.getElementById('aiVariationMode').value;
+  const grade = document.getElementById('aiVariationGrade').value;
   const from = document.getElementById('aiVariationDateFrom').value;
   const to = document.getElementById('aiVariationDateTo').value;
   if(!from || !to){
@@ -3770,29 +3950,27 @@ async function renderAIVariationChart(itemName){
     if(f.sortingLine && r.sortingLine !== f.sortingLine) return false;
     return true;
   });
-  const cSeries = [], damSeries = [];
+  if(!wrap.isConnected || wrap.dataset.requestId!==requestId) return;
+  const byDay = new Map();
+  records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
+  const series = items.map(()=>[]), combined=[];
   days.forEach(day=>{
-    const dayRecords = records.filter(r=>r.date===day);
-    // Aggregate the filtered day once using the same proportional grade
-    // allocation as Defect Summary; never average record percentages.
-    const agg = aggregateRecords(dayRecords, 'sorter');
-    const selected = agg.paretoItems.find(x=>x.name===item.name);
-    cSeries.push(+((selected ? selected.cPct : 0)*100).toFixed(1));
-    damSeries.push(+((selected ? selected.damPct : 0)*100).toFixed(1));
+    const agg = aggregateRecords(byDay.get(day)||[], 'sorter');
+    const valid = agg.grand > 0;
+    const values = items.map(item=>{
+      const selected=agg.paretoItems.find(x=>x.name===item.name);
+      return valid ? 100*((grade==='dam'?0:(selected?.cPct||0))+(grade==='c'?0:(selected?.damPct||0))) : null;
+    });
+    values.forEach((v,i)=>series[i].push(v));
+    combined.push(valid?values.reduce((sum,v)=>sum+v,0):null);
   });
-
-  const hasAnyData = cSeries.some(v=>v>0) || damSeries.some(v=>v>0);
   const rangeLabel = `${formatDateDMY(from)} – ${formatDateDMY(to)}`;
-  wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">Showing ${itemName} from ${rangeLabel} (${days.length} calendar days).</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div>` +
-    (hasAnyData ? '' : `<div class="ai-summary-line" style="margin-top:10px;">No recorded data for "${itemName}" in the selected date range — the chart will show zero values.</div>`);
-
-  const datasets = [];
-  if(item.type !== 'dam-sub'){
-    datasets.push({ label:'C Grade %', data: cSeries, borderColor:'#FFAC14', backgroundColor:'rgba(255,172,20,0.12)', fill:true, tension:0.25, pointRadius:4, pointBackgroundColor:'#FFAC14' });
-  }
-  if(item.type !== 'c-sub'){
-    datasets.push({ label:'Damage %', data: damSeries, borderColor:'#FF2414', backgroundColor:'rgba(255,36,20,0.10)', fill:true, tension:0.25, pointRadius:4, pointBackgroundColor:'#FF2414' });
-  }
+  const gradeLabel = grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
+  wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">${items.length} selected defect(s) · ${rangeLabel} · ${gradeLabel} · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div>`;
+  const colors=['#087f8c','#e67e22','#7c3aed','#dc2626','#2563eb','#16a34a','#be185d','#64748b'];
+  const datasets=[];
+  if(mode!=='combined') items.forEach((item,i)=>datasets.push({label:item.name,data:series[i],borderColor:colors[i%colors.length],backgroundColor:colors[i%colors.length],fill:false,tension:0.25,pointRadius:3,spanGaps:false}));
+  if(mode!=='individual') datasets.push({label:'Combined selected defects',data:combined,borderColor:'#172554',backgroundColor:'#172554',borderWidth:3,borderDash:[6,3],fill:false,tension:0.25,pointRadius:4,spanGaps:false});
 
   const ctx = document.getElementById('aiVariationCanvas');
   if(aiVariationChart) aiVariationChart.destroy();
@@ -3801,7 +3979,7 @@ async function renderAIVariationChart(itemName){
     data:{ labels: days.map(formatDateDMY), datasets },
     options:{ responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{ display:true, position:'bottom' }, datalabels:{ display:false },
-        tooltip:{ callbacks:{ label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y}%` } } },
+        tooltip:{ callbacks:{ label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(2)}%` } } },
       scales:{ y:{ beginAtZero:true, title:{ display:true, text:'% of Production' }, ticks:{ callback:v=>v+'%' } } } }
   });
 }
@@ -3967,6 +4145,7 @@ auth.setPersistence(firebase.auth.Auth.Persistence.NONE)
         }
       }else{
         window.dashboardRole=null;
+
         loadingScreen.style.display='none';
         loginScreen.style.display='flex';
         appContent.style.display='none';
