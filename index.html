@@ -564,7 +564,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V29.11.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V03.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -3842,7 +3842,7 @@ function renderAIVariationSetup(){
         </div>
       </div>
       <div class="field"><label>Chart view</label><select id="aiVariationMode"><option value="individual">Individual defects</option><option value="combined">Combined selected defects</option><option value="both">Individual + combined</option></select></div>
-      <div class="field"><label>Defect impact</label><select id="aiVariationGrade"><option value="total">C Grade + Damage</option><option value="c">C Grade only</option><option value="dam">Damage only</option></select>
+      <div class="field"><label>Defect impact</label><select id="aiVariationGrade"><option value="total">C Grade + Damage</option><option value="c">C Grade only</option><option value="dam">Damage only</option><option value="separate">C Grade &amp; Damage (Separate Lines)</option></select>
       </div>
       <div id="aiVariationSelected" aria-live="polite"></div>
       <button class="btn primary" id="aiVariationShow">Show Chart</button>
@@ -3954,23 +3954,41 @@ async function renderAIVariationChart(itemNames){
   const byDay = new Map();
   records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
   const series = items.map(()=>[]), combined=[];
+  const cSeries=items.map(()=>[]), damSeries=items.map(()=>[]), cCombined=[], damCombined=[];
   days.forEach(day=>{
     const agg = aggregateRecords(byDay.get(day)||[], 'sorter');
     const valid = agg.grand > 0;
-    const values = items.map(item=>{
-      const selected=agg.paretoItems.find(x=>x.name===item.name);
-      return valid ? 100*((grade==='dam'?0:(selected?.cPct||0))+(grade==='c'?0:(selected?.damPct||0))) : null;
-    });
+    const selectedItems=items.map(item=>agg.paretoItems.find(x=>x.name===item.name));
+    const cValues=selectedItems.map(item=>valid?100*(item?.cPct||0):null);
+    const damValues=selectedItems.map(item=>valid?100*(item?.damPct||0):null);
+    cValues.forEach((v,i)=>cSeries[i].push(v));
+    damValues.forEach((v,i)=>damSeries[i].push(v));
+    cCombined.push(valid?cValues.reduce((sum,v)=>sum+v,0):null);
+    damCombined.push(valid?damValues.reduce((sum,v)=>sum+v,0):null);
+    const values=selectedItems.map((_,i)=>valid?(grade==='dam'?0:cValues[i])+(grade==='c'?0:damValues[i]):null);
     values.forEach((v,i)=>series[i].push(v));
     combined.push(valid?values.reduce((sum,v)=>sum+v,0):null);
   });
   const rangeLabel = `${formatDateDMY(from)} – ${formatDateDMY(to)}`;
-  const gradeLabel = grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
+  const gradeLabel = grade==='separate'?'C Grade & Damage (Separate Lines)':grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
   wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">${items.length} selected defect(s) · ${rangeLabel} · ${gradeLabel} · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div>`;
   const colors=['#087f8c','#e67e22','#7c3aed','#dc2626','#2563eb','#16a34a','#be185d','#64748b'];
   const datasets=[];
-  if(mode!=='combined') items.forEach((item,i)=>datasets.push({label:item.name,data:series[i],borderColor:colors[i%colors.length],backgroundColor:colors[i%colors.length],fill:false,tension:0.25,pointRadius:3,spanGaps:false}));
-  if(mode!=='individual') datasets.push({label:'Combined selected defects',data:combined,borderColor:'#172554',backgroundColor:'#172554',borderWidth:3,borderDash:[6,3],fill:false,tension:0.25,pointRadius:4,spanGaps:false});
+  if(grade==='separate'){
+    const addLine=(label,data,color,dash,width=2,radius=3)=>datasets.push({label,data,borderColor:color,backgroundColor:color,borderDash:dash,borderWidth:width,fill:false,tension:0.25,pointRadius:radius,spanGaps:false});
+    if(mode!=='combined') items.forEach((item,i)=>{
+      const color=colors[i%colors.length];
+      addLine(item.name+' — C Grade',cSeries[i],color,[]);
+      addLine(item.name+' — Damage',damSeries[i],color,[6,3]);
+    });
+    if(mode!=='individual'){
+      addLine('Combined selected defects — C Grade',cCombined,'#172554',[],3,4);
+      addLine('Combined selected defects — Damage',damCombined,'#172554',[6,3],3,4);
+    }
+  } else {
+    if(mode!=='combined') items.forEach((item,i)=>datasets.push({label:item.name,data:series[i],borderColor:colors[i%colors.length],backgroundColor:colors[i%colors.length],fill:false,tension:0.25,pointRadius:3,spanGaps:false}));
+    if(mode!=='individual') datasets.push({label:'Combined selected defects',data:combined,borderColor:'#172554',backgroundColor:'#172554',borderWidth:3,borderDash:[6,3],fill:false,tension:0.25,pointRadius:4,spanGaps:false});
+  }
 
   const ctx = document.getElementById('aiVariationCanvas');
   if(aiVariationChart) aiVariationChart.destroy();
