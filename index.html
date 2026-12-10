@@ -513,6 +513,13 @@
   @media(max-width:1050px){.ai-defect-controls{grid-template-columns:repeat(3,minmax(0,1fr));}}
   @media(max-width:600px){.ai-defect-controls{grid-template-columns:repeat(2,minmax(0,1fr));}.ai-defect-controls .ai-defect-picker-field{grid-column:1/-1;}#aiVariationShow{width:100%;}}
 
+
+  #aiSquaringPicker{position:relative;min-width:0;}
+  #aiSquaringPicker summary{cursor:pointer;min-height:38px;padding:9px 10px;border:1px solid var(--panel-line);border-radius:6px;background:var(--panel);font-size:12px;overflow-wrap:anywhere;}
+  #aiSquaringPicker .sq-options{position:absolute;z-index:20;top:100%;right:0;min-width:100%;width:max-content;max-width:min(330px,calc(100vw - 48px));background:var(--panel);border:1px solid var(--panel-line);border-radius:6px;box-shadow:0 6px 18px #0002;padding:4px;}
+  #aiSquaringPicker .sq-option{display:flex;align-items:center;gap:8px;padding:8px;margin:0;font-size:12px;font-weight:500;text-transform:none;letter-spacing:normal;cursor:pointer;}
+  #aiSquaringPicker input{width:15px;height:15px;flex:none;accent-color:var(--teal);}
+  @media(max-width:600px){#aiSquaringShow{width:100%;}}
 </style>
 </head>
 <body>
@@ -564,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V03.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V10.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -1116,7 +1123,7 @@
         </button>
         <button class="ai-question" data-q="squaring">
           <span class="ai-q-icon">⚙️</span>
-          <span>Last 10 days — Squaring Machine defects (combined line chart)</span>
+          <span>Squaring Machine defects — date range &amp; comparison</span>
         </button>
       </div>
     </div>
@@ -3467,10 +3474,11 @@ const AI_QUESTION_TITLES = {
   'recurring-damage': "Recurring Problem Defects — Damage",
   'recurring-cgrade': "Recurring Problem Defects — C Grade",
   'variation': "Specific Defect Variation",
-  'squaring': "Squaring Machine Defects — Last 10 Days"
+  'squaring': "Squaring Machine Defects — Daily Trend"
 };
 
 async function runAIQuestion(q){
+  if(aiSquaringChart){aiSquaringChart.destroy();aiSquaringChart=null;}
   const card = document.getElementById('aiResultCard');
   const titleEl = document.getElementById('aiResultTitle');
   const body = document.getElementById('aiResultBody');
@@ -3971,7 +3979,7 @@ async function renderAIVariationChart(itemNames){
   });
   const rangeLabel = `${formatDateDMY(from)} – ${formatDateDMY(to)}`;
   const gradeLabel = grade==='separate'?'C Grade & Damage (Separate Lines)':grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
-  wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">${items.length} selected defect(s) · ${rangeLabel} · ${gradeLabel} · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div>`;
+  wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">${items.length} selected defect(s) · ${rangeLabel} · ${gradeLabel} · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div><div id="aiVariationLegend" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 10px;margin-top:8px;"></div>`;
   const colors=['#087f8c','#e67e22','#7c3aed','#dc2626','#2563eb','#16a34a','#be185d','#64748b'];
   const datasets=[];
   if(grade==='separate'){
@@ -3995,98 +4003,132 @@ async function renderAIVariationChart(itemNames){
   aiVariationChart = new Chart(ctx, {
     type:'line',
     data:{ labels: days.map(formatDateDMY), datasets },
+    plugins:[squaringLegendPlugin],
     options:{ responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{ display:true, position:'bottom' }, datalabels:{ display:false },
+      plugins:{ legend:{ display:false }, datalabels:{ display:false },
         tooltip:{ callbacks:{ label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(2)}%` } } },
       scales:{ y:{ beginAtZero:true, title:{ display:true, text:'% of Production' }, ticks:{ callback:v=>v+'%' } } } }
   });
 }
 
-/* ---- Q7: Squaring Machine defects — combined C Grade + Damage line ---- */
-const SQUARING_DEFECT_NAMES = ['BROKEN COR / EDGES [SQ - MC]', 'EDGE CHIP', 'UNEVENESS SQUARING'];
-const SQUARING_SUBCATEGORY_KEYS = ['cDiag', 'cSize', 'damLiner']; // Diagonal (C), Size Out (C), Liner (Damage)
-
+/* ---- Q7: Squaring Machine defects — configurable daily trend ---- */
+const SQUARING_ITEMS = [
+  {name:'Diagonal (C Grade)',label:'Diagonal',color:'#087f8c'},
+  {name:'Size Out (C Grade)',label:'Size Out',color:'#e67e22'},
+  {name:'Liner',label:'Liner',color:'#7c3aed'},
+  {name:'BROKEN COR / EDGES [SQ - MC]',label:'Broken Cor / Edges [SQ-MC]',color:'#dc2626'},
+  {name:'EDGE CHIP',label:'Edge Chip',color:'#2563eb'},
+  {name:'UNEVENESS SQUARING',label:'Uneveness Squaring',color:'#16a34a'}
+];
+let aiSquaringChart = null;
+function squaringDateAgo(n){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const get=t=>Number(parts.find(p=>p.type===t).value);
+  return new Date(Date.UTC(get('year'),get('month')-1,get('day')-n)).toISOString().slice(0,10);
+}
+document.addEventListener('click',e=>{const picker=document.getElementById('aiSquaringPicker');if(picker?.open&&!picker.contains(e.target))picker.open=false;});
 function renderAISquaringSetup(){
-  const body = document.getElementById('aiResultBody');
-  body.innerHTML = `
-    <div class="ai-variation-controls">
-      <div class="field">
-        <label>Sorting Line</label>
-        <select id="aiSquaringLine">
-          <option value="">All Sorting Lines</option>
-          <option>SL05</option><option>SL06</option><option>SL07</option>
-        </select>
+  const body=document.getElementById('aiResultBody');
+  body.innerHTML=`
+    <div class="ai-defect-controls">
+      <div class="field"><label for="aiSquaringFrom">Date From</label><input type="date" id="aiSquaringFrom" value="${squaringDateAgo(9)}"></div>
+      <div class="field"><label for="aiSquaringTo">Date To</label><input type="date" id="aiSquaringTo" value="${squaringDateAgo(0)}"></div>
+      <div class="field"><label for="aiSquaringLine">Sorting Line</label><select id="aiSquaringLine"><option value="">All Sorting Lines</option><option>SL05</option><option>SL06</option><option>SL07</option></select></div>
+      <div class="field"><label for="aiSquaringGrade">Defect impact</label><select id="aiSquaringGrade"><option value="total">C Grade + Damage</option><option value="c">C Grade only</option><option value="dam">Damage only</option><option value="separate">C Grade &amp; Damage (Separate Lines)</option></select></div>
+      <div class="field ai-defect-picker-field"><label>Additional defects</label>
+        <details id="aiSquaringPicker"><summary id="aiSquaringSelected">Select defects (optional)</summary><div class="sq-options">${SQUARING_ITEMS.map((item,i)=>`<label class="sq-option"><input type="checkbox" value="${i}"><span>${item.label}</span></label>`).join('')}<div style="padding:8px;border-top:1px solid var(--panel-line)"><label for="aiSquaringDisplay">Display selected defects</label><select id="aiSquaringDisplay"><option value="individual">Individual Defects</option><option value="combined">Combined Defects</option><option value="both">Both</option></select></div></div></details>
       </div>
-      <button class="btn primary" id="aiSquaringShow">Show Chart</button>
+      <button class="btn primary" id="aiSquaringShow" style="grid-column:1/-1;justify-self:start;">Show Chart</button>
     </div>
     <div id="aiSquaringChartWrap"></div>`;
-
-  document.getElementById('aiSquaringShow').addEventListener('click', ()=>{
-    renderAISquaringResult(document.getElementById('aiSquaringLine').value);
+  const picker=body.querySelector('#aiSquaringPicker');
+  const show=()=>renderAISquaringResult();
+  picker.addEventListener('change',()=>{
+    const names=[...picker.querySelectorAll('input:checked')].map(el=>SQUARING_ITEMS[Number(el.value)].label);
+    body.querySelector('#aiSquaringSelected').textContent=names.length===0?'Select defects (optional)':names.length===1?names[0]:`${names.length} defects selected`;
+    show();
   });
-
-  // Show an initial "All Sorting Lines" chart immediately, same as other
-  // date-range questions — the dropdown lets the user narrow it down further.
-  renderAISquaringResult('');
+  body.querySelector('#aiSquaringShow').addEventListener('click',()=>{picker.open=false;show();});
+  ['aiSquaringGrade','aiSquaringLine'].forEach(id=>body.querySelector('#'+id).addEventListener('change',show));
+  show();
 }
-
-async function renderAISquaringResult(sortingLine){
-  const wrap = document.getElementById('aiSquaringChartWrap');
-  wrap.innerHTML = '<div class="ai-loading">Loading…</div>';
-  const days = [];
-  for(let i=9; i>=0; i--) days.push(isoDaysAgo(i));
-  const from = days[0], to = days[days.length-1];
-
-  const records = (await getAIRecordsInRange(from, to)).filter(r=> !sortingLine || r.sortingLine === sortingLine);
-  const safeDiv = (a,b)=> b ? a/b : 0;
-  const lineLabel = sortingLine || 'All Sorting Lines';
-
-  if(!records.length){
-    wrap.innerHTML = `<div class="ai-summary-line">No saved records found for ${lineLabel} in the last 10 days (${formatDateDMY(from)} – ${formatDateDMY(to)}) to analyze Squaring Machine defects.</div>`;
-    return;
+function squaringDailyValues(agg){
+  if(!(agg.grand>0))return {c:null,dam:null,items:SQUARING_ITEMS.map(()=>({c:null,dam:null}))};
+  const items=SQUARING_ITEMS.map(item=>{
+    const d=agg.paretoItems.find(x=>x.name===item.name);
+    return {c:100*(d?.cPct||0),dam:100*(d?.damPct||0)};
+  });
+  return {c:items.reduce((s,x)=>s+x.c,0),dam:items.reduce((s,x)=>s+x.dam,0),items};
+}
+function squaringDatasets(daily,selected,grade,display='individual'){
+  const datasets=[];
+  const colors={c:'#FFAC14',dam:'#FF2414',total:'#2563EB'};
+  const patterns=[[6,3],[2,3],[10,4],[8,3,2,3],[12,3,3,3],[4,3,1,3],[14,5]];
+  const points=['rect','triangle','rectRot','crossRot','star','cross','rectRounded'];
+  const add=(label,data,color,index)=>{
+    const total=index===null;
+    datasets.push({label,data,borderColor:color,backgroundColor:color,borderDash:total?[]:patterns[index],borderWidth:total?3:2,fill:false,tension:0.25,pointRadius:total?4:3,pointStyle:total?'circle':points[index],spanGaps:false});
+  };
+  const series=(label,values,index)=>{
+    if(grade==='separate'){
+      add(label+' — C Grade',values.map(v=>v.c),colors.c,index);
+      add(label+' — Damage',values.map(v=>v.dam),colors.dam,index);
+    }else{
+      add(label,values.map(v=>v.c===null?null:grade==='c'?v.c:grade==='dam'?v.dam:v.c+v.dam),colors[grade],index);
+    }
+  };
+  series('All Squaring Defects',daily,null);
+  if(display!=='combined')selected.forEach(i=>series(SQUARING_ITEMS[i].label,daily.map(d=>d.items[i]),i));
+  if(selected.length&&(display==='combined'||(display==='both'&&selected.length>1))){
+    const values=daily.map(d=>d.c===null?{c:null,dam:null}:selected.reduce((a,i)=>({c:a.c+d.items[i].c,dam:a.dam+d.items[i].dam}),{c:0,dam:0}));
+    series(selected.map(i=>SQUARING_ITEMS[i].label).join(' + '),values,6);
   }
-
-  const series = days.map(day=>{
-    const dayRecords = records.filter(r=>r.date===day);
-    const agg = aggregateRecords(dayRecords, 'sorter');
-    // Logged defects use Defect Summary's proportional grade allocation.
-    const loggedShare = agg.paretoItems
-      .filter(d=>SQUARING_DEFECT_NAMES.includes(d.name))
-      .reduce((total,d)=>total+d.cPct+d.damPct, 0);
-    // Grade Summary subcategories already contain production SQM and
-    // remain separate from the main C Grade and Damage defect pools.
-    const subcategorySQM = dayRecords.reduce((total,rec)=>total+
-      SQUARING_SUBCATEGORY_KEYS.reduce((sum,key)=>sum+(+(rec.summary||{})[key]||0),0),0);
-    return +((loggedShare + safeDiv(subcategorySQM,agg.grand))*100).toFixed(1);
+  return datasets;
+}
+// HTML legend: reproduce the actual line dash and point marker for each series.
+const squaringLegendPlugin={id:'squaringHtmlLegend',afterUpdate(chart){
+  const legend=chart.canvas.parentElement.nextElementSibling;
+  if(!legend||!['aiSquaringLegend','aiVariationLegend'].includes(legend.id))return;
+  legend.replaceChildren();
+  const shapes={rectRounded:'<rect x="26" y="5" width="12" height="10" rx="3"/>',circle:'<circle cx="32" cy="10" r="4.5"/>',rect:'<rect x="27.5" y="5.5" width="9" height="9"/>',triangle:'<path d="M32 4 L38 15 L26 15 Z"/>',rectRot:'<path d="M32 4 L38 10 L32 16 L26 10 Z"/>',crossRot:'<path d="M28 6 L36 14 M36 6 L28 14" fill="none"/>',star:'<path d="M32 4 V16 M26 10 H38 M28 6 L36 14 M36 6 L28 14" fill="none"/>',cross:'<path d="M32 4 V16 M26 10 H38" fill="none"/>'};
+  chart.data.datasets.forEach((ds,i)=>{
+    const visible=chart.isDatasetVisible(i),button=document.createElement('button');
+    button.type='button';button.setAttribute('aria-pressed',String(visible));
+    button.style.cssText='display:inline-flex;align-items:center;gap:6px;padding:5px 7px;border:0;background:transparent;color:var(--ink-soft);font:inherit;font-size:12px;cursor:pointer;max-width:100%;text-align:left;'+(visible?'':'opacity:.45;text-decoration:line-through;');
+    const sample=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    sample.setAttribute('viewBox','0 0 64 20');sample.setAttribute('width','64');sample.setAttribute('height','20');sample.setAttribute('aria-hidden','true');sample.style.flexShrink='0';
+    sample.innerHTML=`<line x1="2" x2="62" y1="10" y2="10" stroke="${ds.borderColor}" stroke-width="${ds.borderWidth??chart.options.elements?.line?.borderWidth??3}" stroke-dasharray="${(ds.borderDash||[]).join(' ')}"/><g fill="${ds.borderColor}" stroke="${ds.borderColor}" stroke-width="1.5">${shapes[ds.pointStyle]||shapes.circle}</g>`;
+    const label=document.createElement('span');label.textContent=ds.label;
+    button.append(sample,label);button.onclick=()=>{chart.setDatasetVisibility(i,!chart.isDatasetVisible(i));chart.update();};legend.append(button);
   });
-
-  const hasAnyData = series.some(v=>v>0);
-  const latest = series[series.length-1];
-  const peak = Math.max(...series);
-  const peakDay = days[series.indexOf(peak)];
-
-  const summaryLine = hasAnyData
-    ? `Covering ${lineLabel}, ${formatDateDMY(from)} – ${formatDateDMY(to)}: Squaring Machine defects (Diagonal, Size Out, Liner, Broken Cor/Edges [SQ-MC], Edge Chip, Uneveness Squaring — combined C Grade + Damage share of production) peaked at <b>${pct(peak/100)}</b> on ${formatDateDMY(peakDay)}, and stood at <b>${pct(latest/100)}</b> on the most recent day (${formatDateDMY(to)}).`
-    : `No Squaring Machine defects (Diagonal, Size Out, Liner, Broken Cor/Edges [SQ-MC], Edge Chip, Uneveness Squaring) were recorded for ${lineLabel} in the last 10 days (${formatDateDMY(from)} – ${formatDateDMY(to)}).`;
-
-  wrap.innerHTML = `
-    <div class="ai-summary-line" style="margin-top:14px;">${summaryLine}</div>
-    <div class="chart-box"><canvas id="aiSquaringCanvas"></canvas></div>`;
-
-  const ctx = document.getElementById('aiSquaringCanvas');
-  new Chart(ctx, {
-    type:'line',
-    data:{ labels: days.map(formatDateDMY), datasets:[{
-      label:`Squaring Machine Defects % — ${lineLabel} (C Grade + Damage combined)`,
-      data: series,
-      borderColor:'#C2410C', backgroundColor:'rgba(194,65,12,0.12)',
-      fill:true, tension:0.25, pointRadius:4, pointBackgroundColor:'#C2410C'
-    }]},
-    options:{ responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{ display:true, position:'bottom' }, datalabels:{ display:false },
-        tooltip:{ callbacks:{ label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y}%` } } },
-      scales:{ y:{ beginAtZero:true, title:{ display:true, text:'% of Production' }, ticks:{ callback:v=>v+'%' } } } }
-  });
+}};
+async function renderAISquaringResult(){
+  const wrap=document.getElementById('aiSquaringChartWrap');
+  const requestId=String((Number(wrap.dataset.requestId)||0)+1);wrap.dataset.requestId=requestId;
+  if(aiSquaringChart){aiSquaringChart.destroy();aiSquaringChart=null;}
+  const from=document.getElementById('aiSquaringFrom').value,to=document.getElementById('aiSquaringTo').value;
+  const sortingLine=document.getElementById('aiSquaringLine').value,grade=document.getElementById('aiSquaringGrade').value;
+  const selected=[...document.querySelectorAll('#aiSquaringPicker input:checked')].map(el=>Number(el.value));
+  if(!from||!to||from>to){wrap.innerHTML='<div class="ai-summary-line">Please select a valid Date From and Date To.</div>';return;}
+  wrap.innerHTML='<div class="ai-loading">Loading…</div>';
+  try{
+    const records=(await getAIRecordsInRange(from,to)).filter(r=>!sortingLine||r.sortingLine===sortingLine);
+    if(!wrap.isConnected||wrap.dataset.requestId!==requestId)return;
+    const lineLabel=sortingLine||'All Sorting Lines';
+    const rangeLabel=`${formatDateDMY(from)} – ${formatDateDMY(to)}`;
+    if(!records.length){wrap.innerHTML=`<div class="ai-summary-line">No saved records found for ${lineLabel} (${rangeLabel}).</div>`;return;}
+    const days=[];for(let t=Date.parse(from+'T00:00:00Z');t<=Date.parse(to+'T00:00:00Z');t+=86400000)days.push(new Date(t).toISOString().slice(0,10));
+    const byDay=new Map();records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
+    const daily=days.map(day=>squaringDailyValues(aggregateRecords(byDay.get(day)||[],'sorter')));
+    const datasets=squaringDatasets(daily,selected,grade,document.getElementById('aiSquaringDisplay').value);
+    const gradeLabel=grade==='separate'?'C Grade & Damage (Separate Lines)':grade==='c'?'C Grade only':grade==='dam'?'Damage only':'C Grade + Damage';
+    const stats=datasets.slice(0,grade==='separate'?2:1).map(ds=>{
+      const valid=ds.data.filter(v=>v!==null);if(!valid.length)return '';
+      const peak=Math.max(...valid),i=ds.data.indexOf(peak);return `${ds.label}: peak <b>${peak.toFixed(2)}%</b> on ${formatDateDMY(days[i])}`;
+    }).filter(Boolean).join(' · ');
+    wrap.innerHTML=`<div class="ai-summary-line" style="margin-top:10px;">${lineLabel} · ${rangeLabel} · ${gradeLabel} · Sorter production. Total includes all six squaring defects. Days without production are shown as gaps.${stats?'<br>'+stats:''}</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiSquaringCanvas"></canvas></div><div id="aiSquaringLegend" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 10px;margin-top:8px;"></div>`;
+    aiSquaringChart=new Chart(document.getElementById('aiSquaringCanvas'),{type:'line',data:{labels:days.map(formatDateDMY),datasets},plugins:[squaringLegendPlugin],options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},datalabels:{display:false},tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${ctx.parsed.y.toFixed(2)}%`}}},scales:{y:{beginAtZero:true,title:{display:true,text:'% of Production'},ticks:{callback:v=>v+'%'}}}}});
+  }catch(err){if(wrap.isConnected&&wrap.dataset.requestId===requestId)wrap.innerHTML='<div class="ai-summary-line">Unable to load squaring defect records. Please try again.</div>';console.error(err);}
 }
 
 function renderChartsFromAggregate(agg){
