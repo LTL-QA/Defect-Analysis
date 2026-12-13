@@ -571,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V10.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V13.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -2947,6 +2947,7 @@ function renderAnalysisSummary(agg, meta, targets){
   leftHtml += spacer;
 
   leftHtml += groupHeader('yield', 'Yield%', zeroBarcode ? 'N/A' : pct(agg.sellablePct));
+  leftHtml += subItem('1st Grade %', agg.firstGradePct===null ? 'N/A' : pct(agg.firstGradePct));
   leftHtml += spacer;
 
   leftHtml += groupHeader('cgrade', 'C grade%', zeroBarcode ? 'N/A' : pct(agg.cPct));
@@ -3110,6 +3111,7 @@ function exportAnalysisCSV(){
     ['Production (SQM)', agg.grand.toFixed(2)],
     [],
     ['Yield%', zeroBarcode?'N/A':(agg.sellablePct*100).toFixed(1)+'%'],
+    ['1st Grade %', agg.firstGradePct===null?'N/A':pct(agg.firstGradePct)],
     [],
     ['C grade%', zeroBarcode?'N/A':(agg.cPct*100).toFixed(1)+'%']
   ];
@@ -3449,7 +3451,7 @@ function aggregateRecords(list, productionBasis='sorter'){
   const damPct = zeroBarcode ? null : safeDiv(summarySum.dam+summarySum.damSort+summarySum.damPolish+summarySum.damLiner+summarySum.damPlanner+summarySum.damKiln, grand);
 
   return {
-    paretoItems, sellablePct, cPct, damPct, grand,
+    paretoItems, firstGradePct: grand>0 ? summarySum.g1/grand : null, sellablePct, cPct, damPct, grand,
     recordCount:(list||[]).length, productionBasis, zeroBarcode,
     hasRecordedDefects, sumC, sumF, sumI
   };
@@ -3519,7 +3521,7 @@ async function renderAIDateRangeResult(fromISO, toISO, label, isYesterday){
   const damItems = [...agg.paretoItems].filter(x=>x.damPct>0).sort((a,b)=>b.damPct-a.damPct);
   const topOverall = [...agg.paretoItems].sort((a,b)=>(b.cPct+b.damPct)-(a.cPct+a.damPct)).slice(0,10);
 
-  const summaryLine = `Covering <b>${records.length}</b> saved record(s) from ${formatDateDMY(fromISO)}${fromISO!==toISO ? ' to '+formatDateDMY(toISO) : ''} — Total Production <b>${agg.grand.toFixed(2)} SQM</b>, Yield <b>${pct(agg.sellablePct)}</b>, C Grade <b>${pct(agg.cPct)}</b>, Damage <b>${pct(agg.damPct)}</b>.`;
+  const summaryLine = `Covering <b>${records.length}</b> saved record(s) from ${formatDateDMY(fromISO)}${fromISO!==toISO ? ' to '+formatDateDMY(toISO) : ''} — Total Production <b>${agg.grand.toFixed(2)} SQM</b>, Yield <b>${pct(agg.sellablePct)}</b>, 1st Grade <b>${agg.firstGradePct===null?'N/A':pct(agg.firstGradePct)}</b>, C Grade <b>${pct(agg.cPct)}</b>, Damage <b>${pct(agg.damPct)}</b>.`;
 
   const glResult = computeMostImpactedGL(records);
   const impactHTML = buildGLImpactHTML(glResult, label) + (isYesterday ? buildTypeImpactHTML(computeLowestYieldType(records)) : '');
@@ -3528,7 +3530,9 @@ async function renderAIDateRangeResult(fromISO, toISO, label, isYesterday){
   const groupHeader = (cls,label,val) => `<tr class="group-header ${cls}"><td>${label}</td><td class="value">${val}</td></tr>`;
   const emptyNote = (t) => `<tr class="empty-note"><td colspan="2">${t}</td></tr>`;
 
-  const leftRows = groupHeader('cgrade','C grade%', pct(agg.cPct)) +
+  const leftRows = groupHeader('yield','Yield%', agg.grand>0 ? pct(agg.sellablePct) : 'N/A') +
+    subItem('1st Grade %', agg.firstGradePct===null ? 'N/A' : pct(agg.firstGradePct)) +
+    groupHeader('cgrade','C grade%', pct(agg.cPct)) +
     (cItems.length ? cItems.map(x=>subItem(x.name, pct(x.cPct))).join('') : emptyNote('No C Grade defects in this period.'));
   const rightRows = groupHeader('damage','Damage%', pct(agg.damPct)) +
     (damItems.length ? damItems.map(x=>subItem(x.name, pct(x.damPct))).join('') : emptyNote('No Damage defects in this period.'));
