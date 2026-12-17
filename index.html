@@ -571,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V13.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V17.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -1862,6 +1862,17 @@ function pct(v, dp=1){ return (v*100).toFixed(dp)+'%'; }
 /* =====================================================================
    CHARTS
 ===================================================================== */
+function groupDiagonalPareto(items){
+  const diagonal=items.find(x=>x.name==='Diagonal (C Grade)');
+  const liner=items.find(x=>x.name==='Liner');
+  if(!diagonal||!liner)return items;
+  const combined={...diagonal,name:'Diagonal'};
+  for(const key of ['cPct','damPct','cRaw','damRaw','cShare','damShare']){
+    combined[key]=diagonal[key]==null&&liner[key]==null?null:(diagonal[key]||0)+(liner[key]||0);
+  }
+  return items.filter(x=>x!==liner).map(x=>x===diagonal?combined:x);
+}
+
 function renderCharts(data){
   const src = data || window._latestAgg;
   const { paretoItems } = src || {};
@@ -1881,7 +1892,7 @@ function renderCharts(data){
     return;
   }
 
-  const top = [...paretoItems]
+  const top = groupDiagonalPareto(paretoItems)
     .filter(x=> zeroBarcode ? ((x.cRaw||0)>0 || (x.damRaw||0)>0) : ((x.cPct||0)>0 || (x.damPct||0)>0))
     .sort((a,b)=> zeroBarcode
       ? ((b.cRaw||0)+(b.damRaw||0))-((a.cRaw||0)+(a.damRaw||0))
@@ -3519,7 +3530,7 @@ async function renderAIDateRangeResult(fromISO, toISO, label, isYesterday){
   const agg = aggregateRecords(records, 'sorter');
   const cItems = [...agg.paretoItems].filter(x=>x.cPct>0).sort((a,b)=>b.cPct-a.cPct);
   const damItems = [...agg.paretoItems].filter(x=>x.damPct>0).sort((a,b)=>b.damPct-a.damPct);
-  const topOverall = [...agg.paretoItems].sort((a,b)=>(b.cPct+b.damPct)-(a.cPct+a.damPct)).slice(0,10);
+  const topOverall = groupDiagonalPareto(agg.paretoItems).sort((a,b)=>(b.cPct+b.damPct)-(a.cPct+a.damPct)).slice(0,10);
 
   const summaryLine = `Covering <b>${records.length}</b> saved record(s) from ${formatDateDMY(fromISO)}${fromISO!==toISO ? ' to '+formatDateDMY(toISO) : ''} — Total Production <b>${agg.grand.toFixed(2)} SQM</b>, Yield <b>${pct(agg.sellablePct)}</b>, 1st Grade <b>${agg.firstGradePct===null?'N/A':pct(agg.firstGradePct)}</b>, C Grade <b>${pct(agg.cPct)}</b>, Damage <b>${pct(agg.damPct)}</b>.`;
 
