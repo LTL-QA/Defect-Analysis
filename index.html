@@ -571,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V17.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V21.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -1873,6 +1873,37 @@ function groupDiagonalPareto(items){
   return items.filter(x=>x!==liner).map(x=>x===diagonal?combined:x);
 }
 
+// Label the complete C Grade + Damage stack once, using unrounded defect data.
+function paretoStackTotalPlugin(items, raw=false){
+  const totals=items.map(item=>raw
+    ? (item.cRaw||0)+(item.damRaw||0)
+    : ((item.cPct||0)+(item.damPct||0))*100);
+  return {
+    id:'paretoStackTotals',
+    afterDatasetsDraw(chart){
+      // The total represents both grades, so don't show it on a partial stack.
+      if(!chart.isDatasetVisible(0)||!chart.isDatasetVisible(1)) return;
+      const metas=[chart.getDatasetMeta(0),chart.getDatasetMeta(1)];
+      const ctx=chart.ctx;
+      ctx.save();
+      ctx.font='700 11px sans-serif';
+      ctx.fillStyle='#1c2b2b';
+      ctx.textAlign='center';
+      ctx.textBaseline='bottom';
+      totals.forEach((total,i)=>{
+        if(!(total>0))return;
+        const bars=metas.map((meta,j)=>chart.data.datasets[j].data[i]>0?meta.data[i]:null)
+          .filter(bar=>bar&&Number.isFinite(bar.x)&&Number.isFinite(bar.y));
+        if(!bars.length)return;
+        const top=bars.reduce((a,b)=>a.y<=b.y?a:b);
+        const value=total.toFixed(2)+(raw?'':'%');
+        ctx.fillText(value,top.x,top.y-5);
+      });
+      ctx.restore();
+    }
+  };
+}
+
 function renderCharts(data){
   const src = data || window._latestAgg;
   const { paretoItems } = src || {};
@@ -1899,7 +1930,7 @@ function renderCharts(data){
       : ((b.cPct||0)+(b.damPct||0))-((a.cPct||0)+(a.damPct||0)));
 
   const paretoBox = document.getElementById('paretoChartBox');
-  paretoBox.style.width = Math.max(paretoBox.parentElement.clientWidth, top.length*55) + 'px';
+  paretoBox.style.width = Math.max(paretoBox.parentElement.clientWidth, top.length*66+48) + 'px';
 
   const ctx1 = document.getElementById('paretoChart');
   if(paretoChart) paretoChart.destroy();
@@ -1915,7 +1946,8 @@ function renderCharts(data){
   paretoChart = new Chart(ctx1, {
     type:'bar',
     data:{ labels:top.map(x=>x.name), datasets:paretoDatasets },
-    options:{ responsive:true, maintainAspectRatio:false,
+    plugins:[paretoStackTotalPlugin(top, zeroBarcode)],
+    options:{ responsive:true, maintainAspectRatio:false, layout:{padding:{top:18}},
       plugins:{
         title:{ display:zeroBarcode, text:'Barcoded production = 0 SQM — showing recorded defect quantities; production % is N/A' },
         legend:{ position:'bottom' },
@@ -1927,7 +1959,7 @@ function renderCharts(data){
       },
       scales:{
         x:{ stacked:true, ticks:{autoSkip:false,maxRotation:60,minRotation:40,font:{size:10}} },
-        y:{ stacked:true, title:{display:zeroBarcode,text:zeroBarcode?'Recorded defect SQM':'% of Production'}, ticks:{callback:v=>zeroBarcode?v:v+'%'} }
+        y:{ stacked:true, beginAtZero:true, grace:'12%', title:{display:zeroBarcode,text:zeroBarcode?'Recorded defect SQM':'% of Production'}, ticks:{callback:v=>zeroBarcode?v:v+'%'} }
       } }
   });
 
@@ -3552,7 +3584,7 @@ async function renderAIDateRangeResult(fromISO, toISO, label, isYesterday){
     ${isYesterday ? `<div id="aiYesterdayReview" style="margin-bottom:16px;"></div>` : ''}
     <div class="ai-summary-line">${summaryLine}</div>
     ${impactHTML}
-    <div class="chart-box" style="height:320px; margin-bottom:18px;"><canvas id="aiParetoChart"></canvas></div>
+    <div class="chart-scroll-x" style="margin-bottom:18px;"><div class="chart-box" style="height:320px; min-width:max(100%, ${topOverall.length*66+48}px);"><canvas id="aiParetoChart"></canvas></div></div>
     <div class="analysis-grid">
       <div class="summary-table-inner"><table class="summary-table"><tbody>${leftRows}</tbody></table></div>
       <div class="summary-table-inner"><table class="summary-table"><tbody>${rightRows}</tbody></table></div>
@@ -3567,10 +3599,11 @@ async function renderAIDateRangeResult(fromISO, toISO, label, isYesterday){
       { label:'C Grade %', data: topOverall.map(x=>+(x.cPct*100).toFixed(2)), backgroundColor:'#FFAC14', borderRadius:3 },
       { label:'Damage %', data: topOverall.map(x=>+(x.damPct*100).toFixed(2)), backgroundColor:'#FF2414', borderRadius:3 }
     ]},
-    options:{ responsive:true, maintainAspectRatio:false,
+    plugins:[paretoStackTotalPlugin(topOverall)],
+    options:{ responsive:true, maintainAspectRatio:false, layout:{padding:{top:18}},
       plugins:{ legend:{ position:'bottom' },
         datalabels:{ display: ctx => ctx.dataset.data[ctx.dataIndex] > 0, color:'#fff', font:{size:9,weight:'700'}, anchor:'center', align:'center', formatter: v=>v+'%' } },
-      scales:{ x:{ stacked:true, ticks:{ autoSkip:false, maxRotation:60, minRotation:40, font:{size:9} } }, y:{ stacked:true, ticks:{ callback:v=>v+'%' } } } }
+      scales:{ x:{ stacked:true, ticks:{ autoSkip:false, maxRotation:60, minRotation:40, font:{size:9} } }, y:{ stacked:true, beginAtZero:true, grace:'12%', ticks:{ callback:v=>v+'%' } } } }
   });
 }
 
