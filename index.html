@@ -571,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V28.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V28.12.26b<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -1109,15 +1109,7 @@
           <span class="ai-q-icon">🗓️</span>
           <span>Investigate last 10 days' quality issues</span>
         </button>
-        <button class="ai-question" data-q="recurring-damage">
-          <span class="ai-q-icon">📈</span>
-          <span>Defect trend &amp; early warning — Damage</span>
-        </button>
-        <button class="ai-question" data-q="recurring-cgrade">
-          <span class="ai-q-icon">📈</span>
-          <span>Defect trend &amp; early warning — C Grade</span>
-        </button>
-        <button class="ai-question" data-q="recurring-total"><span class="ai-q-icon">📊</span><span>Defect trend &amp; early warning — RCL combined C+D</span></button>
+        <button class="ai-question" data-q="recurring-total"><span class="ai-q-icon">📈</span><span>Defects exceeding standard — C Grade + Damage</span></button>
         <button class="ai-question" data-q="variation">
           <span class="ai-q-icon">📉</span>
           <span>Specific defect variation — selectable date range (line chart)</span>
@@ -3524,15 +3516,14 @@ const AI_QUESTION_TITLES = {
   'yesterday': "Yesterday's Quality Issues",
   'lastweek': "Last Week's Quality Issues (7 days)",
   'last10': "Last 10 Days' Quality Issues",
-  'recurring-damage': "Defect Trend & Early Warning — Damage",
-  'recurring-cgrade': "Defect Trend & Early Warning — C Grade",
-  'recurring-total': "Defect Trend & Early Warning — RCL Combined C+D",
+  'recurring-total': "Defects exceeding standard — C Grade + Damage",
   'variation': "Specific Defect Variation",
   'squaring': "Squaring Machine Defects — Daily Trend"
 };
 
 async function runAIQuestion(q){
-  if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
+  clearEarlyWarningCharts();
+  if(aiVariationChart){aiVariationChart.destroy();aiVariationChart=null;}
   if(aiSquaringChart){aiSquaringChart.destroy();aiSquaringChart=null;}
   const card = document.getElementById('aiResultCard');
   const titleEl = document.getElementById('aiResultTitle');
@@ -3548,12 +3539,8 @@ async function runAIQuestion(q){
     await renderAIDateRangeResult(isoDaysAgo(7), isoDaysAgo(1), 'the last 7 days');
   } else if(q === 'last10'){
     await renderAIDateRangeResult(isoDaysAgo(10), isoDaysAgo(1), 'the last 10 days');
-  } else if(q === 'recurring-damage'){
-    await renderAIRecurringResult('dam');
-  } else if(q === 'recurring-cgrade'){
-    await renderAIRecurringResult('c');
   } else if(q === 'recurring-total'){
-    await renderAIRecurringResult('total');
+    await renderAIRecurringResult();
   } else if(q === 'variation'){
     renderAIVariationSetup();
   } else if(q === 'squaring'){
@@ -3743,7 +3730,7 @@ function monthStartISO(){
 }
 
 
-const RCL_DEFECT_GROUPS = [
+const RCL_INITIAL_STANDARDS = [
  ['Iron particles',0,['IRON PARTICLES']],
  ['Pre pressed particles',0.1,['POWDER PARTICLES']],
  ['Wedge',1,['Diagonal (C Grade)','Liner']],
@@ -3771,201 +3758,110 @@ const RCL_DEFECT_GROUPS = [
  ['Over polishing',0,['OVER POLISH']]
 ].map(([name,std,members])=>({name,std,members}));
 
-const TREND_DEFAULTS = {rise:0.2,spike:0.5,emerge:0.1,improve:0.2,minDays:5,minSqm:100};
-const TREND_FLAGS = [
- ['Abnormal spike','#b91c1c'],['Emerging defect','#7c3aed'],['Gradual increase','#b45309'],
- ['Persistent above STD','#b91c1c'],['Above STD','#b45309'],['Improving','#15803d'],
- ['Stable','#64748b'],['Insufficient data','#64748b']
-];
-let aiEarlyWarningChart=null;
+
+let aiEarlyWarningCharts=[];
+function clearEarlyWarningCharts(){aiEarlyWarningCharts.forEach(c=>c.destroy());aiEarlyWarningCharts=[];}
 function trendEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function trendWeighted(points,key='value'){
-  const good=points.filter(p=>p.valid && Number.isFinite(p[key]));
-  const production=good.reduce((s,p)=>s+p.production,0);
-  return production>0?good.reduce((s,p)=>s+p[key]*p.production,0)/production:null;
+function defectMultiPicker(id,label,values,searchable=false){
+  const opts=values.map(v=>'<label style="display:flex;align-items:center;gap:8px;padding:4px 6px;font-size:12px"><input type="checkbox" value="'+trendEscape(v)+'" style="width:auto;margin:0"><span>'+trendEscape(v)+'</span></label>').join('');
+  return '<div class="field"><label>'+trendEscape(label)+'</label><details id="'+id+'" style="position:relative;border:1px solid var(--panel-line);border-radius:6px;padding:7px;background:var(--panel,#fff)"><summary style="cursor:pointer">All '+trendEscape(label.toLowerCase())+'</summary><div style="max-height:210px;overflow:auto;margin-top:6px">'+(searchable?'<input type="search" placeholder="Search…" style="margin-bottom:4px;width:100%">':'')+'<button type="button" class="btn" data-clear style="padding:4px 7px;margin-bottom:4px">Clear selection</button><div data-values>'+opts+'</div></div></details></div>';
 }
-function trendSlope(points){
-  const p=points.filter(x=>x.valid);
-  if(p.length<2)return 0;
-  const w=p.reduce((s,x)=>s+x.production,0);
-  const mx=p.reduce((s,x)=>s+x.index*x.production,0)/w;
-  const my=trendWeighted(p);
-  const denominator=p.reduce((s,x)=>s+x.production*(x.index-mx)**2,0);
-  return denominator?p.reduce((s,x)=>s+x.production*(x.index-mx)*(x.value-my),0)/denominator:0;
+function setupDefectMultiPicker(picker,label){
+  const refresh=()=>{
+    const chosen=[...picker.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value);
+    picker.querySelector('summary').textContent=chosen.length===0?'All '+label.toLowerCase():chosen.length<=2?chosen.join(', '):chosen.length+' selected';
+  };
+  picker.addEventListener('change',refresh);
+  picker.querySelector('[data-clear]').addEventListener('click',()=>{picker.querySelectorAll('input[type=checkbox]').forEach(x=>x.checked=false);refresh();});
+  const search=picker.querySelector('input[type=search]');
+  if(search)search.addEventListener('input',()=>{const q=search.value.toLowerCase();picker.querySelectorAll('[data-values] label').forEach(x=>x.style.display=x.textContent.toLowerCase().includes(q)?'flex':'none');});
+  refresh();
 }
-function trendClassify(points,std,settings){
-  const baseline=points.slice(0,23).filter(p=>p.valid);
-  const recent=points.slice(23).filter(p=>p.valid);
-  const earlier=trendWeighted(baseline),now=trendWeighted(recent);
-  const delta=earlier===null||now===null?null:now-earlier;
-  const valid=baseline.length>=settings.minDays&&recent.length>=settings.minDays;
-  const flags=[];
-  const result={earlier,now,delta,recentDays:recent.length,baselineDays:baseline.length,
-    recentC:trendWeighted(recent,'c'),recentD:trendWeighted(recent,'d'),flags};
-  if(!valid){flags.push('Insufficient data');return result;}
-  const eps=1e-9;
-  const risingDays=recent.filter(p=>p.value>=earlier+settings.rise/2-eps).length;
-  const fallingDays=recent.filter(p=>p.value<=earlier-settings.improve/2+eps).length;
-  const recentSlope=trendSlope(recent);
-  const fullSlope=trendSlope(points);
-  const emergingDays=recent.filter(p=>p.value>=settings.emerge-eps).length;
-  const sustained=Math.max(3,Math.ceil(recent.length/2));
-  const nearZero=earlier<settings.emerge/2;
-  const emerging=nearZero&&now>=settings.emerge-eps&&emergingDays>=sustained&&
-    (recentSlope>eps||fullSlope>eps);
-  if(emerging)flags.push('Emerging defect');
-  if(delta>=settings.rise-eps&&risingDays>=sustained&&(recentSlope>eps||fullSlope>eps))
-    flags.push('Gradual increase');
-  // A spike is a single-day jump above the previous three eligible days.
-  // Ignore small isolated excursions even when the target is 0%.
-  const validPoints=points.filter(p=>p.valid);
-  const spike=recent.some(p=>{
-    const previous=validPoints.filter(q=>q.index<p.index).slice(-3);
-    const reference=trendWeighted(previous);
-    return previous.length===3&&reference!==null&&p.value-reference>=settings.spike-eps;
-  });
-  if(spike)flags.push('Abnormal spike');
-  if(std!==null){
-    if(std>0){
-      if(now>std+eps)flags.push('Above STD');
-      if(now>std+eps&&recent.filter(p=>p.value>std+eps).length>=sustained)flags.push('Persistent above STD');
-    }else if(now>=settings.emerge-eps&&emergingDays>=sustained){
-      // Do not warn for any nonzero reading alone; demand sustained material defects.
-      flags.push('Persistent above STD');
-    }
+function pickedDefectValues(picker){return [...picker.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value);}
+function filterTrendRecords(records,filters){
+  return records.filter(r=>Object.entries(filters).every(([field,values])=>!values.length||values.includes(String(r[field]??''))));
+}
+async function getRCLStandards(){
+  // Use fresh values from the authenticated backend; the initial values are a temporary migration fallback.
+  const result=await apiGet({action:'getRCLStandards'});
+  if(result.success&&Array.isArray(result.standards)){
+    const groups=result.standards.map(r=>({name:String(r.name??''),std:r.std===''||r.std==null?NaN:Number(r.std),members:Array.isArray(r.members)?r.members.map(String):[]}));
+    const expected=new Set(AI_VARIATION_ITEMS.map(r=>r.name));
+    const all=groups.flatMap(g=>g.members);
+    if(!groups.length||groups.some(g=>!g.name||!Number.isFinite(g.std)||g.std<0||g.std>100||!g.members.length)||new Set(all).size!==all.length||all.length!==expected.size||all.some(n=>!expected.has(n)))throw new Error('RCL standards sheet has incomplete or duplicate defect mappings.');
+    return {groups,source:'sheet'};
   }
-  if(delta<=-settings.improve+eps&&fallingDays>=sustained&&(recentSlope<-eps||fullSlope<-eps))
-    flags.push('Improving');
-  if(!flags.length)flags.push('Stable');
-  return result;
+  if(/unknown|unsupported|invalid action|not implemented/i.test(String(result.error||result.message||'')))return {groups:RCL_INITIAL_STANDARDS,source:'initial'};
+  throw new Error(result.error||'Unable to read the RCL standards.');
 }
-function trendDailyRecords(records,dates,minSqm){
+function trendDailyRecords(records,dates){
   const byDay=new Map();
   records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
-  return dates.map((date,index)=>{
-    const group=byDay.get(date)||[];
-    const agg=aggregateRecords(group,'sorter');
-    const production=agg.grand;
-    return {date,index,production,valid:production>0&&production>=minSqm,items:new Map(agg.paretoItems.map(i=>[i.name,i]))};
+  return dates.map(date=>{
+    const a=aggregateRecords(byDay.get(date)||[],'sorter');
+    return {date,production:a.grand,items:new Map(a.paretoItems.map(i=>[i.name,i]))};
   });
 }
-function trendRows(daily,grade,classification,settings){
-  let groups;
-  if(classification==='rcl')groups=RCL_DEFECT_GROUPS;
-  else {
-    const keys=[...daily[0].items.keys()];
-    // Individual grade modes retain original recorded names; combined mode pairs the two known families.
-    const names=keys.map(name=>({name,std:null,members:[name]}));
-    groups=grade==='total'?names.filter(g=>!['Liner','Planner'].includes(g.name)).map(g=>
-      g.name==='Diagonal (C Grade)'?{name:'Diagonal',std:null,members:[g.name,'Liner']}:
-      g.name==='Warpage / Centre Curv. (C Grade)'?{name:'Warpage / Centre Curv.',std:null,members:[g.name,'Planner']}:g):names;
-    if(grade==='c')groups=groups.filter(g=>!['Sorting Damages','Before Polishing & SQ. Damage','Liner','Planner','Kiln Damages'].includes(g.name));
-    if(grade==='dam')groups=groups.filter(g=>!['Size Out (C Grade)','Diagonal (C Grade)','Warpage / Centre Curv. (C Grade)'].includes(g.name));
-  }
-  return groups.map(g=>{
+function trendAboveStandard(daily,groups){
+  const eligible=daily.filter(d=>d.production>0).slice(-3);
+  if(eligible.length<3)return [];
+  return groups.map(group=>{
     const points=daily.map(day=>{
-      const c=g.members.reduce((s,n)=>s+(day.items.get(n)?.cPct||0)*100,0);
-      const d=g.members.reduce((s,n)=>s+(day.items.get(n)?.damPct||0)*100,0);
-      return {date:day.date,index:day.index,production:day.production,valid:day.valid,
-        c:day.valid?c:null,d:day.valid?d:null,value:day.valid?(grade==='c'?c:grade==='dam'?d:c+d):null};
+      const value=day.production>0?100*group.members.reduce((sum,n)=>{const i=day.items.get(n);return sum+(i?.cPct||0)+(i?.damPct||0);},0):null;
+      return {date:day.date,value,production:day.production};
     });
-    return {...g,points,...trendClassify(points,g.std,settings)};
-  });
+    const recent=points.filter(p=>p.production>0).slice(-3);
+    const threshold=group.std===0?0.1:group.std;
+    // A zero-STD group needs three material readings, not an isolated small spike.
+    const warning=recent.every(p=>group.std===0?p.value>=threshold-1e-9:p.value>threshold+1e-9);
+    const avg=recent.reduce((a,p)=>a+p.value*p.production,0)/recent.reduce((a,p)=>a+p.production,0);
+    return {...group,points,recent,warning,avg};
+  }).filter(x=>x.warning).sort((a,b)=>(b.avg-b.std)-(a.avg-a.std));
 }
-function trendFormat(v,suffix='%'){return v===null||!Number.isFinite(v)?'—':v.toFixed(2)+suffix;}
-function trendRenderChart(host,row,grade){
-  if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
-  const p=row.points;
-  host.querySelector('#trendChartTitle').textContent=row.name;
-  host.querySelector('#trendChartDetail').textContent=row.members.join(' + ');
-  const datasets=[
-    {label:'Daily '+(grade==='total'?'C+D':grade==='c'?'C Grade':'Damage')+' %',data:p.map(x=>x.value),borderColor:'#087f8c',backgroundColor:'#087f8c',tension:.15,pointRadius:3,spanGaps:false},
-    {label:'3-production-day weighted average',data:p.map((x,i)=>x.valid?trendWeighted(p.slice(0,i+1).filter(q=>q.valid).slice(-3)):null),borderColor:'#d97706',backgroundColor:'#d97706',pointRadius:0,borderWidth:2,spanGaps:false},
-    {label:'Historical baseline',data:p.map(()=>row.earlier),borderColor:'#64748b',backgroundColor:'#64748b',borderDash:[6,4],pointRadius:0,borderWidth:1.5}
-  ];
-  if(grade==='total'){
-    datasets.push({label:'C Grade %',data:p.map(x=>x.c),borderColor:'#FFAC14',backgroundColor:'#FFAC14',pointRadius:0,borderWidth:1.5,spanGaps:false,hidden:true},
-      {label:'Damage %',data:p.map(x=>x.d),borderColor:'#FF2414',backgroundColor:'#FF2414',pointRadius:0,borderWidth:1.5,spanGaps:false,hidden:true});
-  }
-  if(row.std!==null)datasets.push({label:'RCL STD',data:p.map(()=>row.std),borderColor:'#dc2626',backgroundColor:'#dc2626',borderDash:[5,3],pointRadius:0,borderWidth:2});
-  aiEarlyWarningChart=new Chart(host.querySelector('#trendCanvas'),{type:'line',data:{labels:p.map(x=>formatDateDMY(x.date)),datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{boxWidth:13,font:{size:10}}},datalabels:{display:false},tooltip:{callbacks:{label:ctx=>ctx.dataset.label+': '+trendFormat(ctx.parsed.y)}}},scales:{y:{beginAtZero:true,ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10}}}}});
-}
-async function renderAIRecurringResult(grade){
+async function renderAIRecurringResult(){
   const body=document.getElementById('aiResultBody');
-  const from=squaringDateAgo(30),to=squaringDateAgo(1);
   const dates=Array.from({length:30},(_,i)=>squaringDateAgo(30-i));
-  body.innerHTML='<div id="trendRoot"><div class="ai-summary-line"><b>Last 30 completed calendar days:</b> '+formatDateDMY(from)+' – '+formatDateDMY(to)+' · Sorter production. First 23 days = baseline; last 7 days = recent. No-production and low-volume days are excluded.</div>'+
-    '<div class="ai-defect-controls">'+
-    '<div class="field"><label for="trendScope">Analysis level</label><select id="trendScope"><option value="">Overall factory</option><option value="gl">Glazing line</option><option value="sortingLine">Sorting line</option><option value="type">Tile type</option></select></div>'+
-    '<div class="field" id="trendScopeValueField" style="display:none" hidden><label for="trendScopeValue">Select line / type</label><select id="trendScopeValue"></select></div>'+
-    '<div class="field"><label for="trendClassification">Defect classification</label><select id="trendClassification"><option value="individual">Individual defects</option><option value="rcl">RCL combined defects & STD</option></select></div>'+
-    '<div class="field"><label for="trendGrade">Defect impact</label><select id="trendGrade"><option value="c">C Grade</option><option value="dam">Damage</option><option value="total">C Grade + Damage</option></select></div>'+
-    '<div class="field"><label for="trendFilter">Show results</label><select id="trendFilter"><option value="alerts">Warnings & improvements</option><option value="all">All defects</option></select></div></div>'+
-    '<details style="margin-bottom:16px"><summary style="cursor:pointer;font-weight:700">Detection settings</summary><div class="ai-defect-controls" style="margin-top:10px">'+
-    Object.entries({rise:'Gradual increase (pp)',spike:'Abnormal spike (pp)',emerge:'Emerging threshold (%)',improve:'Improvement (pp)',minDays:'Minimum days per period',minSqm:'Minimum daily production (SQM)'}).map(([key,label])=>'<div class="field"><label for="trend_'+key+'">'+label+'</label><input id="trend_'+key+'" type="number" min="'+(key==='minSqm'?0:key==='minDays'?3:0.01)+'" max="'+(key==='minDays'?7:key==='minSqm'?100000000:100)+'" step="'+(['minDays','minSqm'].includes(key)?1:0.01)+'" value="'+TREND_DEFAULTS[key]+'"></div>').join('')+
-    '</div><p class="ai-summary-line">Trend warnings use manual thresholds, weighted daily values and trend direction. Zero STD: only sustained material defects or a large spike are flagged; an isolated small nonzero reading is not a warning. RCL STD applies to combined C+D only.</p></details>'+
-    '<button id="trendRun" type="button" class="btn primary">Run analysis</button><div id="trendOutput" style="margin-top:16px"><div class="ai-loading">Loading saved records…</div></div></div>';
-  const root=body.querySelector('#trendRoot');
-  const output=root.querySelector('#trendOutput');
-  const scope=root.querySelector('#trendScope'),scopeValue=root.querySelector('#trendScopeValue');
-  const classification=root.querySelector('#trendClassification'),gradeSelect=root.querySelector('#trendGrade');
-  gradeSelect.value=grade;
-  if(grade==='total')classification.value='rcl';
+  const from=dates[0],to=dates[29];
+  body.innerHTML='<div id="trendRoot"><div class="ai-summary-line">Last 30 completed days · C Grade + Damage · Sorter production</div><div id="trendFilters" class="ai-defect-controls"></div><button class="btn primary" type="button" id="trendRun">Run analysis</button> <button type="button" class="btn" id="trendReset">All factory</button><div id="trendOutput" style="margin-top:16px"><div class="ai-loading">Loading saved records…</div></div></div>';
+  const root=body.querySelector('#trendRoot'),output=root.querySelector('#trendOutput'),filterHost=root.querySelector('#trendFilters');
   let records;
-  try{records=await getAIRecordsInRange(from,to);}catch(err){if(root.isConnected)output.textContent='Unable to load records. Please reopen the analysis and try again.';console.error(err);return;}
+  try{records=await getAIRecordsInRange(from,to);}catch(e){if(root.isConnected)output.textContent='Unable to load saved records. Please try again.';return;}
   if(!root.isConnected)return;
-  const show=()=>{
-    if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
-    const mode=classification.value;
-    if(mode==='rcl')gradeSelect.value='total';
-    gradeSelect.disabled=mode==='rcl';
-    const currentGrade=gradeSelect.value;
-    const settings={};
-    for(const key of Object.keys(TREND_DEFAULTS)){
-      const input=root.querySelector('#trend_'+key);
-      if(input.value===''||!input.checkValidity()){output.textContent='Please enter valid detection settings.';return;}
-      settings[key]=Number(input.value);
-    }
-    const selected=records.filter(r=>!scope.value||String(r[scope.value]??'')===scopeValue.value);
-    const daily=trendDailyRecords(selected,dates,settings.minSqm);
-    const rows=trendRows(daily,currentGrade,mode,settings);
-    const baselineDays=daily.slice(0,23).filter(p=>p.valid).length;
-    const recentDays=daily.slice(23).filter(p=>p.valid).length;
-    const flagRank=row=>Math.min(...row.flags.map(f=>TREND_FLAGS.findIndex(x=>x[0]===f)));
-    rows.sort((a,b)=>flagRank(a)-flagRank(b)||(b.delta??-Infinity)-(a.delta??-Infinity)||(b.now??0)-(a.now??0));
-    const filter=root.querySelector('#trendFilter').value;
-    const visible=rows.filter(r=>filter==='all'||!r.flags.every(f=>f==='Stable'||f==='Insufficient data'));
-    const enough=baselineDays>=settings.minDays&&recentDays>=settings.minDays;
-    const count=TREND_FLAGS.map(([label,color])=>({label,color,count:rows.filter(r=>r.flags.includes(label)).length}));
-    const badge=flag=>'<span style="display:inline-block;color:'+TREND_FLAGS.find(x=>x[0]===flag)[1]+';font-weight:700;margin:2px 6px 2px 0">'+trendEscape(flag)+'</span>';
-    output.innerHTML='<div class="ai-summary-line"><b>'+trendEscape(scope.value?scopeValue.value:'Overall factory')+'</b> · '+baselineDays+'/23 valid baseline days · '+recentDays+'/7 valid recent days · '+selected.length+' records.</div>'+
-      (!enough?'<div class="ai-summary-line" style="color:#b45309"><b>Insufficient production history for reliable warnings.</b> Select All defects to inspect available data, or adjust minimums.</div>':'')+
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:14px">'+count.map(x=>'<div style="border:1px solid var(--panel-line);border-radius:8px;padding:9px"><b style="font-size:20px;color:'+x.color+'">'+x.count+'</b><div style="font-size:11px">'+x.label+'</div></div>').join('')+'</div>'+
-      '<div class="ai-summary-line">Categories may overlap. Baseline/recent averages are weighted by actual daily sorter SQM.</div>'+
-      '<div style="overflow-x:auto"><table class="summary-table" style="min-width:'+(mode==='rcl'?790:560)+'px"><thead><tr><td>Defect (click for chart)</td><td>Baseline %</td><td>Recent %</td><td>Change (pp)</td>'+(mode==='rcl'?'<td>C %</td><td>D %</td><td>STD %</td>':'')+'<td>Status</td></tr></thead><tbody>'+
-      visible.map(r=>'<tr><td><button type="button" class="btn" data-trend-row="'+rows.indexOf(r)+'" style="padding:5px 8px;text-align:left;white-space:normal">'+trendEscape(r.name)+'</button></td><td>'+trendFormat(r.earlier)+'</td><td>'+trendFormat(r.now)+'</td><td>'+(r.delta!==null&&r.delta>0?'+':'')+trendFormat(r.delta,'')+'</td>'+(mode==='rcl'?'<td>'+trendFormat(r.recentC)+'</td><td>'+trendFormat(r.recentD)+'</td><td>'+trendFormat(r.std)+'</td>':'')+'<td>'+r.flags.map(badge).join('')+'</td></tr>').join('')+
-      '</tbody></table></div>'+
-      (!visible.length?'<div class="ai-summary-line" style="margin-top:12px">'+(enough?'No warning or improvement meets the configured thresholds. Choose All defects to inspect any trend.':'No warnings calculated because there is insufficient production history.')+'</div>':'')+
-      '<div style="margin-top:16px"><div class="field"><label for="trendChartSelect">Inspect any defect trend</label><select id="trendChartSelect">'+rows.map((r,i)=>'<option value="'+i+'">'+trendEscape(r.name)+'</option>').join('')+'</select></div><h3 id="trendChartTitle" style="margin-top:12px"></h3><div id="trendChartDetail" class="ai-summary-line"></div><div class="chart-box" style="height:320px"><canvas id="trendCanvas"></canvas></div></div>';
-    const chartSelect=output.querySelector('#trendChartSelect');
-    const draw=()=>trendRenderChart(output,rows[Number(chartSelect.value)],currentGrade);
-    chartSelect.addEventListener('change',draw);
-    output.querySelectorAll('[data-trend-row]').forEach(btn=>btn.addEventListener('click',()=>{chartSelect.value=btn.dataset.trendRow;draw();chartSelect.scrollIntoView({behavior:'smooth',block:'nearest'});}));
-    if(rows.length)draw();
+  const fields=[['gl','Glazing lines'],['sortingLine','Sorting lines'],['kiln','Kilns'],['size','Sizes'],['texture','Textures'],['type','Types']];
+  filterHost.innerHTML=fields.map(([key,label])=>defectMultiPicker('trend_'+key,label,[...new Set(records.map(r=>String(r[key]??'')).filter(Boolean))].sort(),key==='type')).join('');
+  fields.forEach(([key,label])=>setupDefectMultiPicker(root.querySelector('#trend_'+key),label));
+  let request=0;
+  const show=async()=>{
+    const rid=++request;
+    clearEarlyWarningCharts();
+    output.innerHTML='<div class="ai-loading">Checking defect trends…</div>';
+    const filters=Object.fromEntries(fields.map(([key])=>[key,pickedDefectValues(root.querySelector('#trend_'+key))]));
+    const selected=filterTrendRecords(records,filters);
+    const daily=trendDailyRecords(selected,dates);
+    const valid=daily.filter(p=>p.production>0);
+    if(valid.length<3){output.textContent='Insufficient production: at least 3 production days are needed for these filters.';return;}
+    let standards;
+    try{standards=await getRCLStandards();}catch(e){if(root.isConnected&&rid===request)output.textContent='Unable to read standards. '+e.message;return;}
+    if(!root.isConnected||rid!==request)return;
+    const alerts=trendAboveStandard(daily,standards.groups);
+    const last=valid.slice(-3);
+    const note=standards.source==='initial'?'<div class="ai-summary-line" style="color:#a16207">Using last confirmed standards. Live Google Sheet standards require the Apps Script endpoint update.</div>':'';
+    output.innerHTML=note+'<div class="ai-summary-line">Checked '+last.map(p=>formatDateDMY(p.date)).join(', ')+' · '+alerts.length+' defect trend(s) above STD for all three production days.</div>';
+    if(!alerts.length){output.innerHTML+='<div class="ai-summary-line">No sustained above-standard defects for the selected filters.</div>';return;}
+    alerts.forEach((row,i)=>{
+      const section=document.createElement('div');
+      section.style.cssText='margin:20px 0 28px;border-top:1px solid var(--panel-line);padding-top:12px';
+      const heading=document.createElement('h3');heading.textContent=row.members.join(' + ');heading.style.fontSize='15px';
+      const box=document.createElement('div');box.className='chart-box';box.style.height='285px';
+      const canvas=document.createElement('canvas');box.append(canvas);section.append(heading,box);output.append(section);
+      aiEarlyWarningCharts.push(new Chart(canvas,{type:'line',data:{labels:row.points.map(p=>formatDateDMY(p.date)),datasets:[
+        {label:'C Grade + Damage %',data:row.points.map(p=>p.value),borderColor:'#087f8c',backgroundColor:'#087f8c',tension:0,pointRadius:3,spanGaps:false},
+        {label:'STD '+row.std.toFixed(2)+'%',data:row.points.map(()=>row.std),borderColor:'#dc2626',backgroundColor:'#dc2626',borderDash:[6,4],pointRadius:0,borderWidth:2}
+      ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'},datalabels:{display:false}},scales:{y:{beginAtZero:true,ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10}}}}}));
+    });
   };
-  const refreshScope=()=>{
-    root.querySelector('#trendScopeValueField').style.display=scope.value?'':'none';
-    root.querySelector('#trendScopeValueField').hidden=!scope.value;
-    scopeValue.replaceChildren();
-    if(scope.value){
-      const values=[...new Set(records.map(r=>String(r[scope.value]??'')).filter(Boolean))].sort();
-      values.forEach(v=>scopeValue.add(new Option(v,v)));
-    }
-    show();
-  };
-  scope.addEventListener('change',refreshScope);
-  [scopeValue,classification,gradeSelect,root.querySelector('#trendFilter')].forEach(el=>el.addEventListener('change',show));
   root.querySelector('#trendRun').addEventListener('click',show);
+  root.querySelector('#trendReset').addEventListener('click',()=>{fields.forEach(([key])=>root.querySelector('#trend_'+key+' [data-clear]').click());show();});
   show();
 }
 
@@ -3996,13 +3892,8 @@ function renderAIVariationSetup(){
         <input type="text" id="aiVarType" autocomplete="off" placeholder="Any — e.g. *PVG--3-0450A58" title="Use * to match any characters. Example: *PVG--3-0450A58 combines matching types.">
         <div id="aiVarTypeSuggest" class="suggest-list"></div>
       </div>
-      <div class="field"><label>Texture</label><select id="aiVarTexture">
-        <option value="">All Textures</option>
-        <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
-        <option>6</option><option>7</option><option>8</option><option>9</option>
-        <option>A</option><option>B</option><option>C</option><option>D</option><option>E</option>
-        <option>F</option><option>G</option><option>H</option><option>J</option><option>K</option><option>L</option>
-      </select></div>
+      ${defectMultiPicker("aiVarTexture","Textures",["1","2","3","4","5","6","7","8","9","A","B","C","D","E","F","G","H","J","K","L"])}
+      <div class="field"><label>Texture view</label><select id="aiVarTextureMode"><option value="both">Combined + separate textures</option><option value="combined">Combined textures</option><option value="separate">Separate textures</option></select></div>
       <div class="field"><label>Size</label><select id="aiVarSize">
         <option value="">All Sizes</option>
         <option value="300×300">300×300</option>
@@ -4066,6 +3957,7 @@ function renderAIVariationSetup(){
     <div id="aiVariationChartWrap"></div>`;
 
   setupTypeAutocomplete('aiVarType', 'aiVarTypeSuggest', ()=>{});
+  setupDefectMultiPicker(body.querySelector('#aiVarTexture'),'Textures');
 
   const choices = ()=>[...body.querySelectorAll('.ai-var-choice:checked')].map(el=>AI_VARIATION_ITEMS[Number(el.value)].name);
   const picker=body.querySelector('#aiVariationPicker');
@@ -4113,13 +4005,14 @@ function renderAIVariationSetup(){
   refreshSelection();
   const show=()=>{const names=choices();if(!names.length){alert('Please select at least one defect.');return;}renderAIVariationChart(names);};
   body.querySelector('#aiVariationShow').addEventListener('click',show);
-  ['aiVariationMode','aiVariationGrade'].forEach(id=>body.querySelector('#'+id).addEventListener('change',()=>{if(choices().length)show();}));
+  ['aiVariationMode','aiVariationGrade','aiVarTextureMode'].forEach(id=>body.querySelector('#'+id).addEventListener('change',()=>{if(choices().length)show();}));
 }
 
 function getAIVariationFilters(){
   return {
     type: document.getElementById('aiVarType').value.trim().toUpperCase(),
-    texture: document.getElementById('aiVarTexture').value,
+    textures: pickedDefectValues(document.getElementById('aiVarTexture')),
+    textureMode: document.getElementById('aiVarTextureMode').value,
     size: document.getElementById('aiVarSize').value,
     gl: document.getElementById('aiVarGL').value,
     lot: document.getElementById('aiVarLot').value.trim(),
@@ -4127,6 +4020,38 @@ function getAIVariationFilters(){
     kiln: document.getElementById('aiVarKiln').value,
     sortingLine: document.getElementById('aiVarSortingLine').value
   };
+}
+
+
+function variationTextureScopes(records,textures,mode){
+  if(textures.length<=1)return [{label:textures.length?'Texture '+textures[0]:'All textures',records}];
+  const separate=textures.map(texture=>({label:'Texture '+texture,records:records.filter(r=>String(r.texture??'')===texture)}));
+  const combined={label:'Textures '+textures.join(' + '),records};
+  return mode==='combined'?[combined]:mode==='separate'?separate:[combined,...separate];
+}
+function variationTextureDatasets(scopes,items,days,mode,grade){
+  const colors=['#087f8c','#e67e22','#7c3aed','#dc2626','#2563eb','#16a34a','#be185d','#64748b'];
+  const datasets=[];
+  for(const scope of scopes){
+    const byDay=new Map();
+    scope.records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
+    const daily=days.map(day=>{
+      const a=aggregateRecords(byDay.get(day)||[],'sorter');
+      const map=new Map(a.paretoItems.map(x=>[x.name,x]));
+      return {valid:a.grand>0,values:items.map(item=>({c:100*(map.get(item.name)?.cPct||0),d:100*(map.get(item.name)?.damPct||0)}))};
+    });
+    const add=(label,indices)=>{
+      const dataFor=(key)=>daily.map(day=>day.valid?indices.reduce((sum,i)=>sum+(key==='c'?day.values[i].c:key==='dam'?day.values[i].d:day.values[i].c+day.values[i].d),0):null);
+      const color=colors[datasets.length%colors.length];
+      const line=(label,data,dash)=>datasets.push({label,data,borderColor:color,backgroundColor:color,borderDash:dash,borderWidth:2,fill:false,tension:.25,pointRadius:3,spanGaps:false});
+      const fullLabel=label+' — '+scope.label;
+      if(grade==='separate'){line(fullLabel+' — C Grade',dataFor('c'),[]);line(fullLabel+' — Damage',dataFor('dam'),[6,3]);}
+      else line(fullLabel,dataFor(grade),[]);
+    };
+    if(mode!=='combined')items.forEach((item,i)=>add(item.name,[i]));
+    if(mode!=='individual'&&(items.length>1||mode==='combined'))add(items.length===1?items[0].name:'Combined selected defects',items.map((_,i)=>i));
+  }
+  return datasets;
 }
 
 async function renderAIVariationChart(itemNames){
@@ -4157,7 +4082,7 @@ async function renderAIVariationChart(itemNames){
   const f = getAIVariationFilters();
   const records = (await getAIRecordsInRange(from, to)).filter(r=>{
     if(!matchesTypeFilter(r.type, f.type)) return false;
-    if(f.texture && r.texture !== f.texture) return false;
+    if(f.textures.length && !f.textures.includes(String(r.texture??''))) return false;
     if(f.size && r.size !== f.size) return false;
     if(f.gl && r.gl !== f.gl) return false;
     if(f.lot && r.lot !== f.lot) return false;
@@ -4167,45 +4092,12 @@ async function renderAIVariationChart(itemNames){
     return true;
   });
   if(!wrap.isConnected || wrap.dataset.requestId!==requestId) return;
-  const byDay = new Map();
-  records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
-  const series = items.map(()=>[]), combined=[];
-  const cSeries=items.map(()=>[]), damSeries=items.map(()=>[]), cCombined=[], damCombined=[];
-  days.forEach(day=>{
-    const agg = aggregateRecords(byDay.get(day)||[], 'sorter');
-    const valid = agg.grand > 0;
-    const selectedItems=items.map(item=>agg.paretoItems.find(x=>x.name===item.name));
-    const cValues=selectedItems.map(item=>valid?100*(item?.cPct||0):null);
-    const damValues=selectedItems.map(item=>valid?100*(item?.damPct||0):null);
-    cValues.forEach((v,i)=>cSeries[i].push(v));
-    damValues.forEach((v,i)=>damSeries[i].push(v));
-    cCombined.push(valid?cValues.reduce((sum,v)=>sum+v,0):null);
-    damCombined.push(valid?damValues.reduce((sum,v)=>sum+v,0):null);
-    const values=selectedItems.map((_,i)=>valid?(grade==='dam'?0:cValues[i])+(grade==='c'?0:damValues[i]):null);
-    values.forEach((v,i)=>series[i].push(v));
-    combined.push(valid?values.reduce((sum,v)=>sum+v,0):null);
-  });
-  const rangeLabel = `${formatDateDMY(from)} – ${formatDateDMY(to)}`;
-  const gradeLabel = grade==='separate'?'C Grade & Damage (Separate Lines)':grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
-  wrap.innerHTML = `<div class="ai-summary-line" style="margin-top:10px;">${items.length} selected defect(s) · ${rangeLabel} · ${gradeLabel} · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div><div id="aiVariationLegend" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 10px;margin-top:8px;"></div>`;
-  const colors=['#087f8c','#e67e22','#7c3aed','#dc2626','#2563eb','#16a34a','#be185d','#64748b'];
-  const datasets=[];
-  if(grade==='separate'){
-    const addLine=(label,data,color,dash,width=2,radius=3)=>datasets.push({label,data,borderColor:color,backgroundColor:color,borderDash:dash,borderWidth:width,fill:false,tension:0.25,pointRadius:radius,spanGaps:false});
-    if(mode!=='combined') items.forEach((item,i)=>{
-      const color=colors[i%colors.length];
-      addLine(item.name+' — C Grade',cSeries[i],color,[]);
-      addLine(item.name+' — Damage',damSeries[i],color,[6,3]);
-    });
-    if(mode!=='individual'){
-      addLine('Combined selected defects — C Grade',cCombined,'#172554',[],3,4);
-      addLine('Combined selected defects — Damage',damCombined,'#172554',[6,3],3,4);
-    }
-  } else {
-    if(mode!=='combined') items.forEach((item,i)=>datasets.push({label:item.name,data:series[i],borderColor:colors[i%colors.length],backgroundColor:colors[i%colors.length],fill:false,tension:0.25,pointRadius:3,spanGaps:false}));
-    if(mode!=='individual') datasets.push({label:'Combined selected defects',data:combined,borderColor:'#172554',backgroundColor:'#172554',borderWidth:3,borderDash:[6,3],fill:false,tension:0.25,pointRadius:4,spanGaps:false});
-  }
 
+  const textureScopes=variationTextureScopes(records,f.textures,f.textureMode);
+  const rangeLabel=formatDateDMY(from)+' – '+formatDateDMY(to);
+  const gradeLabel=grade==='separate'?'C Grade & Damage (Separate Lines)':grade==='c'?'C Grade':grade==='dam'?'Damage':'C Grade + Damage';
+  wrap.innerHTML='<div class="ai-summary-line" style="margin-top:10px">'+items.length+' selected defect(s) · '+rangeLabel+' · '+gradeLabel+' · '+trendEscape(f.textures.length?'Textures '+f.textures.join(', '):'All textures')+' · Sorter production. Days without production are shown as gaps.</div><div class="chart-box" style="margin-top:12px;"><canvas id="aiVariationCanvas"></canvas></div><div id="aiVariationLegend" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 10px;margin-top:8px;"></div>';
+  const datasets=variationTextureDatasets(textureScopes,items,days,mode,grade);
   const ctx = document.getElementById('aiVariationCanvas');
   if(aiVariationChart) aiVariationChart.destroy();
   aiVariationChart = new Chart(ctx, {
