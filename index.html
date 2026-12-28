@@ -571,7 +571,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V27.12.26<br><span id="clock"></span><br>
+    EST. 01.08.26 · V28.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -1111,12 +1111,13 @@
         </button>
         <button class="ai-question" data-q="recurring-damage">
           <span class="ai-q-icon">📈</span>
-          <span>Which defect is becoming a recurring problem in Damages?</span>
+          <span>Defect trend &amp; early warning — Damage</span>
         </button>
         <button class="ai-question" data-q="recurring-cgrade">
           <span class="ai-q-icon">📈</span>
-          <span>Which defect is becoming a recurring problem in C Grade?</span>
+          <span>Defect trend &amp; early warning — C Grade</span>
         </button>
+        <button class="ai-question" data-q="recurring-total"><span class="ai-q-icon">📊</span><span>Defect trend &amp; early warning — RCL combined C+D</span></button>
         <button class="ai-question" data-q="variation">
           <span class="ai-q-icon">📉</span>
           <span>Specific defect variation — selectable date range (line chart)</span>
@@ -3523,13 +3524,15 @@ const AI_QUESTION_TITLES = {
   'yesterday': "Yesterday's Quality Issues",
   'lastweek': "Last Week's Quality Issues (7 days)",
   'last10': "Last 10 Days' Quality Issues",
-  'recurring-damage': "Recurring Problem Defects — Damage",
-  'recurring-cgrade': "Recurring Problem Defects — C Grade",
+  'recurring-damage': "Defect Trend & Early Warning — Damage",
+  'recurring-cgrade': "Defect Trend & Early Warning — C Grade",
+  'recurring-total': "Defect Trend & Early Warning — RCL Combined C+D",
   'variation': "Specific Defect Variation",
   'squaring': "Squaring Machine Defects — Daily Trend"
 };
 
 async function runAIQuestion(q){
+  if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
   if(aiSquaringChart){aiSquaringChart.destroy();aiSquaringChart=null;}
   const card = document.getElementById('aiResultCard');
   const titleEl = document.getElementById('aiResultTitle');
@@ -3549,6 +3552,8 @@ async function runAIQuestion(q){
     await renderAIRecurringResult('dam');
   } else if(q === 'recurring-cgrade'){
     await renderAIRecurringResult('c');
+  } else if(q === 'recurring-total'){
+    await renderAIRecurringResult('total');
   } else if(q === 'variation'){
     renderAIVariationSetup();
   } else if(q === 'squaring'){
@@ -3737,83 +3742,231 @@ function monthStartISO(){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01`;
 }
 
-async function renderAIRecurringResult(grade){
-  const body = document.getElementById('aiResultBody');
-  const gradeLabel = grade==='c' ? 'C Grade' : 'Damage';
 
-  const recentFrom = isoDaysAgo(10), recentTo = isoDaysAgo(1);
-  const restFrom = monthStartISO();
-  const restTo = isoDaysAgo(11); // the day right before the last-10-days window starts
+const RCL_DEFECT_GROUPS = [
+ ['Iron particles',0,['IRON PARTICLES']],
+ ['Pre pressed particles',0.1,['POWDER PARTICLES']],
+ ['Wedge',1,['Diagonal (C Grade)','Liner']],
+ ['Surface cracks',0.1,['SURFACE CRACKS']],
+ ['Cracks',1,['CRACKED CORNERS','CRACKED EDGES']],
+ ['Glaze particles',1,['GLAZE PARTICLES & Drops']],
+ ['CC,CE (A/F) machine',0,['BROKEN COR / EDGES [SQ - MC]','EDGE CHIP']],
+ ['Glaze bubble/Vela line',0,['GLAZE BUBBLE','BELL, WELA & VIBRATION LINES']],
+ ['Dent',0.5,['DENTS']],
+ ['Chamfering problems',0,['OVER / LOW CHAMFERING']],
+ ['Printing defects',1,['PRINTING DAMAGE / LINES','INK DROPS','GLAZE SURFACE DAMAGE','COLOUR VARIATION','WHITE EDGES']],
+ ['Body holes/ Pin holes',1,['BODY HOLES','PIN HOLES']],
+ ['Chipped corners(B/F)',1.9,['BROKEN CORNERS [B/G]','BROKEN CORNERS [A/G]','BROKEN EDGES [B/G]','BROKEN EDGES [A/G]']],
+ ['Uneven squaring',0,['UNEVENESS SQUARING']],
+ ['Size out',0,['Size Out (C Grade)']],
+ ['Foreign matters',1.5,['FOREIGN PARTICLES [A/G]','FOREIGN PARTICLES [B/G]','KILN PARTICLES']],
+ ['Surface flatness',1.2,['Warpage / Centre Curv. (C Grade)','Planner']],
+ ['Chipped corners(A/F)',1,['BROKEN COR. & EDGES [A/F]']],
+ ['Sorting damages',0.2,['Sorting Damages']],
+ ['Others',0.5,['CROWLING','ROUGH EDGES','SCRATCH MARKS','WATER PATCHES','TEAR DEFECT/GLAZE EDGE DAMAGE','ROUGHNESS/TEXTURE PROBLEM','ROLLER EFFECTS','Kiln Damages']],
+ ['Squaring damages',0,['Before Polishing & SQ. Damage']],
+ ['Black Core / Visible Squares',0,['BLACK CORE / VISIBLE SQUARE']],
+ ['Blow Out',0,['BLOW OUT (Blistering)']],
+ ['Uneven polishing defects',0.2,['UNEVENESS POLISH (Dull)','UNEVENESS POLISH ON EDGES','WAX / COATING PROBLEM']],
+ ['Over polishing',0,['OVER POLISH']]
+].map(([name,std,members])=>({name,std,members}));
 
-  if(restFrom > restTo){
-    body.innerHTML = `<div class="ai-summary-line">This month hasn't had enough days before the last 10-day window yet to compare against (the last 10 days already covers most or all of the month so far). Check back later in the month for a meaningful comparison.</div>`;
-    return;
-  }
-
-  const [recentRecords, restRecords] = await Promise.all([
-    getAIRecordsInRange(recentFrom, recentTo),
-    getAIRecordsInRange(restFrom, restTo)
-  ]);
-
-  if(!recentRecords.length || !restRecords.length){
-    const missing = !recentRecords.length ? 'the last 10 days' : 'the rest of this month';
-    body.innerHTML = `<div class="ai-summary-line">No saved records found for ${missing} (${formatDateDMY(!recentRecords.length?recentFrom:restFrom)} – ${formatDateDMY(!recentRecords.length?recentTo:restTo)}) — need data in both periods to compare.</div>`;
-    return;
-  }
-
-  // Compare each defect's % contribution in the last 10 days against its %
-  // contribution across the rest of this month (from the 1st of the month
-  // up to the day before the last-10-days window). A higher % recently
-  // than earlier this month signals a rising, recurring problem.
-  const key = grade==='c' ? 'cPct' : 'damPct';
-  const restAgg = aggregateRecords(restRecords, 'sorter');
-  const recentAgg = aggregateRecords(recentRecords, 'sorter');
-
-  const combined = restAgg.paretoItems.map((e,idx)=>{
-    const r = recentAgg.paretoItems[idx];
-    return { name: e.name, earlier: e[key], recent: r[key], delta: r[key]-e[key] };
-  }).filter(x=>x.earlier>0 || x.recent>0);
-
-  const rising = combined.filter(x=>x.delta>0).sort((a,b)=>b.delta-a.delta).slice(0,8);
-
-  if(!rising.length){
-    body.innerHTML = `<div class="ai-summary-line">No ${gradeLabel} defects show a rise in the last 10 days (${formatDateDMY(recentFrom)} – ${formatDateDMY(recentTo)}) compared to the rest of this month (${formatDateDMY(restFrom)} – ${formatDateDMY(restTo)}) — nothing stands out as a growing recurring problem right now.</div>${buildGLImpactHTML(computeMostImpactedGL(recentRecords), 'last 10 days')}`;
-    return;
-  }
-
-  const top = rising[0];
-  const summaryLine = `Comparing the last 10 days (${formatDateDMY(recentFrom)} – ${formatDateDMY(recentTo)}) against the rest of this month (${formatDateDMY(restFrom)} – ${formatDateDMY(restTo)}): <b>${top.name}</b> shows the sharpest rise in ${gradeLabel}, up from ${pct(top.earlier)} to ${pct(top.recent)} (+${pct(top.delta)}).`;
-
-  const glResult = computeMostImpactedGL(recentRecords);
-  const impactHTML = buildGLImpactHTML(glResult, 'last 10 days');
-
-  const rows = rising.map(x=>`
-    <tr class="sub-item">
-      <td>${x.name}</td>
-      <td class="value" style="color:var(--ink-soft); font-weight:500;">${pct(x.earlier)} → ${pct(x.recent)}</td>
-      <td class="value" style="color:${grade==='c'?'var(--amber)':'var(--terracotta)'};">▲ +${pct(x.delta)}</td>
-    </tr>`).join('');
-
-  body.innerHTML = `
-    <div class="ai-summary-line">${summaryLine}</div>
-    ${impactHTML}
-    <div class="chart-box" style="height:${Math.max(220, rising.length*36)}px; margin-bottom:18px;"><canvas id="aiRecurringChart"></canvas></div>
-    <div class="summary-table-inner" style="max-width:640px;">
-      <table class="summary-table">
-        <thead><tr><td class="label" style="font-weight:700;">Defect</td><td class="value" style="font-weight:700;">Rest of Month → Last 10 Days</td><td class="value" style="font-weight:700;">Change</td></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`;
-
-  const ctx = document.getElementById('aiRecurringChart');
-  new Chart(ctx, {
-    type:'bar',
-    data:{ labels: rising.map(x=>x.name), datasets:[{ label:'Increase in '+gradeLabel+' %', data: rising.map(x=>+(x.delta*100).toFixed(2)), backgroundColor: grade==='c' ? '#FFAC14' : '#FF2414', borderRadius:3 }]},
-    options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false,
-      plugins:{ legend:{display:false},
-        datalabels:{ color: grade==='c' ? '#7a5200' : '#fff', font:{size:10,weight:'700'}, anchor:'end', align:'right', formatter:v=>'+'+v+'%' } },
-      scales:{ x:{ ticks:{ callback:v=>v+'%' } } } }
+const TREND_DEFAULTS = {rise:0.2,spike:0.5,emerge:0.1,improve:0.2,minDays:5,minSqm:100};
+const TREND_FLAGS = [
+ ['Abnormal spike','#b91c1c'],['Emerging defect','#7c3aed'],['Gradual increase','#b45309'],
+ ['Persistent above STD','#b91c1c'],['Above STD','#b45309'],['Improving','#15803d'],
+ ['Stable','#64748b'],['Insufficient data','#64748b']
+];
+let aiEarlyWarningChart=null;
+function trendEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function trendWeighted(points,key='value'){
+  const good=points.filter(p=>p.valid && Number.isFinite(p[key]));
+  const production=good.reduce((s,p)=>s+p.production,0);
+  return production>0?good.reduce((s,p)=>s+p[key]*p.production,0)/production:null;
+}
+function trendSlope(points){
+  const p=points.filter(x=>x.valid);
+  if(p.length<2)return 0;
+  const w=p.reduce((s,x)=>s+x.production,0);
+  const mx=p.reduce((s,x)=>s+x.index*x.production,0)/w;
+  const my=trendWeighted(p);
+  const denominator=p.reduce((s,x)=>s+x.production*(x.index-mx)**2,0);
+  return denominator?p.reduce((s,x)=>s+x.production*(x.index-mx)*(x.value-my),0)/denominator:0;
+}
+function trendClassify(points,std,settings){
+  const baseline=points.slice(0,23).filter(p=>p.valid);
+  const recent=points.slice(23).filter(p=>p.valid);
+  const earlier=trendWeighted(baseline),now=trendWeighted(recent);
+  const delta=earlier===null||now===null?null:now-earlier;
+  const valid=baseline.length>=settings.minDays&&recent.length>=settings.minDays;
+  const flags=[];
+  const result={earlier,now,delta,recentDays:recent.length,baselineDays:baseline.length,
+    recentC:trendWeighted(recent,'c'),recentD:trendWeighted(recent,'d'),flags};
+  if(!valid){flags.push('Insufficient data');return result;}
+  const eps=1e-9;
+  const risingDays=recent.filter(p=>p.value>=earlier+settings.rise/2-eps).length;
+  const fallingDays=recent.filter(p=>p.value<=earlier-settings.improve/2+eps).length;
+  const recentSlope=trendSlope(recent);
+  const fullSlope=trendSlope(points);
+  const emergingDays=recent.filter(p=>p.value>=settings.emerge-eps).length;
+  const sustained=Math.max(3,Math.ceil(recent.length/2));
+  const nearZero=earlier<settings.emerge/2;
+  const emerging=nearZero&&now>=settings.emerge-eps&&emergingDays>=sustained&&
+    (recentSlope>eps||fullSlope>eps);
+  if(emerging)flags.push('Emerging defect');
+  if(delta>=settings.rise-eps&&risingDays>=sustained&&(recentSlope>eps||fullSlope>eps))
+    flags.push('Gradual increase');
+  // A spike is a single-day jump above the previous three eligible days.
+  // Ignore small isolated excursions even when the target is 0%.
+  const validPoints=points.filter(p=>p.valid);
+  const spike=recent.some(p=>{
+    const previous=validPoints.filter(q=>q.index<p.index).slice(-3);
+    const reference=trendWeighted(previous);
+    return previous.length===3&&reference!==null&&p.value-reference>=settings.spike-eps;
   });
+  if(spike)flags.push('Abnormal spike');
+  if(std!==null){
+    if(std>0){
+      if(now>std+eps)flags.push('Above STD');
+      if(now>std+eps&&recent.filter(p=>p.value>std+eps).length>=sustained)flags.push('Persistent above STD');
+    }else if(now>=settings.emerge-eps&&emergingDays>=sustained){
+      // Do not warn for any nonzero reading alone; demand sustained material defects.
+      flags.push('Persistent above STD');
+    }
+  }
+  if(delta<=-settings.improve+eps&&fallingDays>=sustained&&(recentSlope<-eps||fullSlope<-eps))
+    flags.push('Improving');
+  if(!flags.length)flags.push('Stable');
+  return result;
+}
+function trendDailyRecords(records,dates,minSqm){
+  const byDay=new Map();
+  records.forEach(r=>{if(!byDay.has(r.date))byDay.set(r.date,[]);byDay.get(r.date).push(r);});
+  return dates.map((date,index)=>{
+    const group=byDay.get(date)||[];
+    const agg=aggregateRecords(group,'sorter');
+    const production=agg.grand;
+    return {date,index,production,valid:production>0&&production>=minSqm,items:new Map(agg.paretoItems.map(i=>[i.name,i]))};
+  });
+}
+function trendRows(daily,grade,classification,settings){
+  let groups;
+  if(classification==='rcl')groups=RCL_DEFECT_GROUPS;
+  else {
+    const keys=[...daily[0].items.keys()];
+    // Individual grade modes retain original recorded names; combined mode pairs the two known families.
+    const names=keys.map(name=>({name,std:null,members:[name]}));
+    groups=grade==='total'?names.filter(g=>!['Liner','Planner'].includes(g.name)).map(g=>
+      g.name==='Diagonal (C Grade)'?{name:'Diagonal',std:null,members:[g.name,'Liner']}:
+      g.name==='Warpage / Centre Curv. (C Grade)'?{name:'Warpage / Centre Curv.',std:null,members:[g.name,'Planner']}:g):names;
+    if(grade==='c')groups=groups.filter(g=>!['Sorting Damages','Before Polishing & SQ. Damage','Liner','Planner','Kiln Damages'].includes(g.name));
+    if(grade==='dam')groups=groups.filter(g=>!['Size Out (C Grade)','Diagonal (C Grade)','Warpage / Centre Curv. (C Grade)'].includes(g.name));
+  }
+  return groups.map(g=>{
+    const points=daily.map(day=>{
+      const c=g.members.reduce((s,n)=>s+(day.items.get(n)?.cPct||0)*100,0);
+      const d=g.members.reduce((s,n)=>s+(day.items.get(n)?.damPct||0)*100,0);
+      return {date:day.date,index:day.index,production:day.production,valid:day.valid,
+        c:day.valid?c:null,d:day.valid?d:null,value:day.valid?(grade==='c'?c:grade==='dam'?d:c+d):null};
+    });
+    return {...g,points,...trendClassify(points,g.std,settings)};
+  });
+}
+function trendFormat(v,suffix='%'){return v===null||!Number.isFinite(v)?'—':v.toFixed(2)+suffix;}
+function trendRenderChart(host,row,grade){
+  if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
+  const p=row.points;
+  host.querySelector('#trendChartTitle').textContent=row.name;
+  host.querySelector('#trendChartDetail').textContent=row.members.join(' + ');
+  const datasets=[
+    {label:'Daily '+(grade==='total'?'C+D':grade==='c'?'C Grade':'Damage')+' %',data:p.map(x=>x.value),borderColor:'#087f8c',backgroundColor:'#087f8c',tension:.15,pointRadius:3,spanGaps:false},
+    {label:'3-production-day weighted average',data:p.map((x,i)=>x.valid?trendWeighted(p.slice(0,i+1).filter(q=>q.valid).slice(-3)):null),borderColor:'#d97706',backgroundColor:'#d97706',pointRadius:0,borderWidth:2,spanGaps:false},
+    {label:'Historical baseline',data:p.map(()=>row.earlier),borderColor:'#64748b',backgroundColor:'#64748b',borderDash:[6,4],pointRadius:0,borderWidth:1.5}
+  ];
+  if(grade==='total'){
+    datasets.push({label:'C Grade %',data:p.map(x=>x.c),borderColor:'#FFAC14',backgroundColor:'#FFAC14',pointRadius:0,borderWidth:1.5,spanGaps:false,hidden:true},
+      {label:'Damage %',data:p.map(x=>x.d),borderColor:'#FF2414',backgroundColor:'#FF2414',pointRadius:0,borderWidth:1.5,spanGaps:false,hidden:true});
+  }
+  if(row.std!==null)datasets.push({label:'RCL STD',data:p.map(()=>row.std),borderColor:'#dc2626',backgroundColor:'#dc2626',borderDash:[5,3],pointRadius:0,borderWidth:2});
+  aiEarlyWarningChart=new Chart(host.querySelector('#trendCanvas'),{type:'line',data:{labels:p.map(x=>formatDateDMY(x.date)),datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{boxWidth:13,font:{size:10}}},datalabels:{display:false},tooltip:{callbacks:{label:ctx=>ctx.dataset.label+': '+trendFormat(ctx.parsed.y)}}},scales:{y:{beginAtZero:true,ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10}}}}});
+}
+async function renderAIRecurringResult(grade){
+  const body=document.getElementById('aiResultBody');
+  const from=squaringDateAgo(30),to=squaringDateAgo(1);
+  const dates=Array.from({length:30},(_,i)=>squaringDateAgo(30-i));
+  body.innerHTML='<div id="trendRoot"><div class="ai-summary-line"><b>Last 30 completed calendar days:</b> '+formatDateDMY(from)+' – '+formatDateDMY(to)+' · Sorter production. First 23 days = baseline; last 7 days = recent. No-production and low-volume days are excluded.</div>'+
+    '<div class="ai-defect-controls">'+
+    '<div class="field"><label for="trendScope">Analysis level</label><select id="trendScope"><option value="">Overall factory</option><option value="gl">Glazing line</option><option value="sortingLine">Sorting line</option><option value="type">Tile type</option></select></div>'+
+    '<div class="field" id="trendScopeValueField" style="display:none" hidden><label for="trendScopeValue">Select line / type</label><select id="trendScopeValue"></select></div>'+
+    '<div class="field"><label for="trendClassification">Defect classification</label><select id="trendClassification"><option value="individual">Individual defects</option><option value="rcl">RCL combined defects & STD</option></select></div>'+
+    '<div class="field"><label for="trendGrade">Defect impact</label><select id="trendGrade"><option value="c">C Grade</option><option value="dam">Damage</option><option value="total">C Grade + Damage</option></select></div>'+
+    '<div class="field"><label for="trendFilter">Show results</label><select id="trendFilter"><option value="alerts">Warnings & improvements</option><option value="all">All defects</option></select></div></div>'+
+    '<details style="margin-bottom:16px"><summary style="cursor:pointer;font-weight:700">Detection settings</summary><div class="ai-defect-controls" style="margin-top:10px">'+
+    Object.entries({rise:'Gradual increase (pp)',spike:'Abnormal spike (pp)',emerge:'Emerging threshold (%)',improve:'Improvement (pp)',minDays:'Minimum days per period',minSqm:'Minimum daily production (SQM)'}).map(([key,label])=>'<div class="field"><label for="trend_'+key+'">'+label+'</label><input id="trend_'+key+'" type="number" min="'+(key==='minSqm'?0:key==='minDays'?3:0.01)+'" max="'+(key==='minDays'?7:key==='minSqm'?100000000:100)+'" step="'+(['minDays','minSqm'].includes(key)?1:0.01)+'" value="'+TREND_DEFAULTS[key]+'"></div>').join('')+
+    '</div><p class="ai-summary-line">Trend warnings use manual thresholds, weighted daily values and trend direction. Zero STD: only sustained material defects or a large spike are flagged; an isolated small nonzero reading is not a warning. RCL STD applies to combined C+D only.</p></details>'+
+    '<button id="trendRun" type="button" class="btn primary">Run analysis</button><div id="trendOutput" style="margin-top:16px"><div class="ai-loading">Loading saved records…</div></div></div>';
+  const root=body.querySelector('#trendRoot');
+  const output=root.querySelector('#trendOutput');
+  const scope=root.querySelector('#trendScope'),scopeValue=root.querySelector('#trendScopeValue');
+  const classification=root.querySelector('#trendClassification'),gradeSelect=root.querySelector('#trendGrade');
+  gradeSelect.value=grade;
+  if(grade==='total')classification.value='rcl';
+  let records;
+  try{records=await getAIRecordsInRange(from,to);}catch(err){if(root.isConnected)output.textContent='Unable to load records. Please reopen the analysis and try again.';console.error(err);return;}
+  if(!root.isConnected)return;
+  const show=()=>{
+    if(aiEarlyWarningChart){aiEarlyWarningChart.destroy();aiEarlyWarningChart=null;}
+    const mode=classification.value;
+    if(mode==='rcl')gradeSelect.value='total';
+    gradeSelect.disabled=mode==='rcl';
+    const currentGrade=gradeSelect.value;
+    const settings={};
+    for(const key of Object.keys(TREND_DEFAULTS)){
+      const input=root.querySelector('#trend_'+key);
+      if(input.value===''||!input.checkValidity()){output.textContent='Please enter valid detection settings.';return;}
+      settings[key]=Number(input.value);
+    }
+    const selected=records.filter(r=>!scope.value||String(r[scope.value]??'')===scopeValue.value);
+    const daily=trendDailyRecords(selected,dates,settings.minSqm);
+    const rows=trendRows(daily,currentGrade,mode,settings);
+    const baselineDays=daily.slice(0,23).filter(p=>p.valid).length;
+    const recentDays=daily.slice(23).filter(p=>p.valid).length;
+    const flagRank=row=>Math.min(...row.flags.map(f=>TREND_FLAGS.findIndex(x=>x[0]===f)));
+    rows.sort((a,b)=>flagRank(a)-flagRank(b)||(b.delta??-Infinity)-(a.delta??-Infinity)||(b.now??0)-(a.now??0));
+    const filter=root.querySelector('#trendFilter').value;
+    const visible=rows.filter(r=>filter==='all'||!r.flags.every(f=>f==='Stable'||f==='Insufficient data'));
+    const enough=baselineDays>=settings.minDays&&recentDays>=settings.minDays;
+    const count=TREND_FLAGS.map(([label,color])=>({label,color,count:rows.filter(r=>r.flags.includes(label)).length}));
+    const badge=flag=>'<span style="display:inline-block;color:'+TREND_FLAGS.find(x=>x[0]===flag)[1]+';font-weight:700;margin:2px 6px 2px 0">'+trendEscape(flag)+'</span>';
+    output.innerHTML='<div class="ai-summary-line"><b>'+trendEscape(scope.value?scopeValue.value:'Overall factory')+'</b> · '+baselineDays+'/23 valid baseline days · '+recentDays+'/7 valid recent days · '+selected.length+' records.</div>'+
+      (!enough?'<div class="ai-summary-line" style="color:#b45309"><b>Insufficient production history for reliable warnings.</b> Select All defects to inspect available data, or adjust minimums.</div>':'')+
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:14px">'+count.map(x=>'<div style="border:1px solid var(--panel-line);border-radius:8px;padding:9px"><b style="font-size:20px;color:'+x.color+'">'+x.count+'</b><div style="font-size:11px">'+x.label+'</div></div>').join('')+'</div>'+
+      '<div class="ai-summary-line">Categories may overlap. Baseline/recent averages are weighted by actual daily sorter SQM.</div>'+
+      '<div style="overflow-x:auto"><table class="summary-table" style="min-width:'+(mode==='rcl'?790:560)+'px"><thead><tr><td>Defect (click for chart)</td><td>Baseline %</td><td>Recent %</td><td>Change (pp)</td>'+(mode==='rcl'?'<td>C %</td><td>D %</td><td>STD %</td>':'')+'<td>Status</td></tr></thead><tbody>'+
+      visible.map(r=>'<tr><td><button type="button" class="btn" data-trend-row="'+rows.indexOf(r)+'" style="padding:5px 8px;text-align:left;white-space:normal">'+trendEscape(r.name)+'</button></td><td>'+trendFormat(r.earlier)+'</td><td>'+trendFormat(r.now)+'</td><td>'+(r.delta!==null&&r.delta>0?'+':'')+trendFormat(r.delta,'')+'</td>'+(mode==='rcl'?'<td>'+trendFormat(r.recentC)+'</td><td>'+trendFormat(r.recentD)+'</td><td>'+trendFormat(r.std)+'</td>':'')+'<td>'+r.flags.map(badge).join('')+'</td></tr>').join('')+
+      '</tbody></table></div>'+
+      (!visible.length?'<div class="ai-summary-line" style="margin-top:12px">'+(enough?'No warning or improvement meets the configured thresholds. Choose All defects to inspect any trend.':'No warnings calculated because there is insufficient production history.')+'</div>':'')+
+      '<div style="margin-top:16px"><div class="field"><label for="trendChartSelect">Inspect any defect trend</label><select id="trendChartSelect">'+rows.map((r,i)=>'<option value="'+i+'">'+trendEscape(r.name)+'</option>').join('')+'</select></div><h3 id="trendChartTitle" style="margin-top:12px"></h3><div id="trendChartDetail" class="ai-summary-line"></div><div class="chart-box" style="height:320px"><canvas id="trendCanvas"></canvas></div></div>';
+    const chartSelect=output.querySelector('#trendChartSelect');
+    const draw=()=>trendRenderChart(output,rows[Number(chartSelect.value)],currentGrade);
+    chartSelect.addEventListener('change',draw);
+    output.querySelectorAll('[data-trend-row]').forEach(btn=>btn.addEventListener('click',()=>{chartSelect.value=btn.dataset.trendRow;draw();chartSelect.scrollIntoView({behavior:'smooth',block:'nearest'});}));
+    if(rows.length)draw();
+  };
+  const refreshScope=()=>{
+    root.querySelector('#trendScopeValueField').style.display=scope.value?'':'none';
+    root.querySelector('#trendScopeValueField').hidden=!scope.value;
+    scopeValue.replaceChildren();
+    if(scope.value){
+      const values=[...new Set(records.map(r=>String(r[scope.value]??'')).filter(Boolean))].sort();
+      values.forEach(v=>scopeValue.add(new Option(v,v)));
+    }
+    show();
+  };
+  scope.addEventListener('change',refreshScope);
+  [scopeValue,classification,gradeSelect,root.querySelector('#trendFilter')].forEach(el=>el.addEventListener('change',show));
+  root.querySelector('#trendRun').addEventListener('click',show);
+  show();
 }
 
 /* ---- Q6: specific defect variation over last 10 days (line chart) ---- */
