@@ -514,11 +514,18 @@
   @media(max-width:600px){.ai-defect-controls{grid-template-columns:repeat(2,minmax(0,1fr));}.ai-defect-controls .ai-defect-picker-field{grid-column:1/-1;}#aiVariationShow{width:100%;}}
 
 
-  #aiSquaringPicker{position:relative;min-width:0;}
-  #aiSquaringPicker summary{cursor:pointer;min-height:38px;padding:9px 10px;border:1px solid var(--panel-line);border-radius:6px;background:var(--panel);font-size:12px;overflow-wrap:anywhere;}
-  #aiSquaringPicker .sq-options{position:absolute;z-index:20;top:100%;right:0;min-width:100%;width:max-content;max-width:min(330px,calc(100vw - 48px));background:var(--panel);border:1px solid var(--panel-line);border-radius:6px;box-shadow:0 6px 18px #0002;padding:4px;}
-  #aiSquaringPicker .sq-option{display:flex;align-items:center;gap:8px;padding:8px;margin:0;font-size:12px;font-weight:500;text-transform:none;letter-spacing:normal;cursor:pointer;}
-  #aiSquaringPicker input{width:15px;height:15px;flex:none;accent-color:var(--teal);}
+  /* Floating checkbox menus: same layout as the Squaring Machine selector. */
+  .floating-multi-picker{position:relative;min-width:0;width:100%;}
+  .floating-multi-picker summary{cursor:pointer;min-height:38px;padding:9px 10px;border:1px solid var(--panel-line);border-radius:6px;background:var(--panel);font-size:12px;overflow-wrap:anywhere;}
+  .floating-multi-picker .sq-options{position:absolute;z-index:45;top:100%;right:0;min-width:100%;width:max-content;max-width:min(330px,calc(100vw - 48px));background:var(--panel);border:1px solid var(--panel-line);border-radius:6px;box-shadow:0 6px 18px #0002;padding:4px;}
+  .floating-multi-picker .sq-option{display:flex;align-items:center;gap:8px;padding:8px;margin:0;font-size:12px;font-weight:500;text-transform:none;letter-spacing:normal;cursor:pointer;}
+  .floating-multi-picker .sq-option:hover{background:var(--bg-2nd);}
+  .floating-multi-picker .sq-option input[type=checkbox]{width:15px;height:15px;margin:0;flex:none;accent-color:var(--teal);}
+  .floating-multi-picker .sq-option span{min-width:0;overflow-wrap:anywhere;}
+  .filter-multi-picker summary{box-sizing:border-box;height:38px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .filter-multi-picker .sq-options{box-sizing:border-box;left:0;right:0;width:100%;min-width:100%;max-width:none;max-height:260px;overflow:auto;}
+  .filter-multi-picker .sq-options input[type=search]{box-sizing:border-box;width:100%;margin-bottom:4px;}
+  .filter-multi-picker .sq-options [data-clear]{margin:4px 4px 3px;padding:4px 7px;}
   @media(max-width:600px){#aiSquaringShow{width:100%;}}
 </style>
 </head>
@@ -571,7 +578,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V28.12.26b<br><span id="clock"></span><br>
+    EST. 01.08.26 · V28.12.26c<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -3763,8 +3770,8 @@ let aiEarlyWarningCharts=[];
 function clearEarlyWarningCharts(){aiEarlyWarningCharts.forEach(c=>c.destroy());aiEarlyWarningCharts=[];}
 function trendEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function defectMultiPicker(id,label,values,searchable=false){
-  const opts=values.map(v=>'<label style="display:flex;align-items:center;gap:8px;padding:4px 6px;font-size:12px"><input type="checkbox" value="'+trendEscape(v)+'" style="width:auto;margin:0"><span>'+trendEscape(v)+'</span></label>').join('');
-  return '<div class="field"><label>'+trendEscape(label)+'</label><details id="'+id+'" style="position:relative;border:1px solid var(--panel-line);border-radius:6px;padding:7px;background:var(--panel,#fff)"><summary style="cursor:pointer">All '+trendEscape(label.toLowerCase())+'</summary><div style="max-height:210px;overflow:auto;margin-top:6px">'+(searchable?'<input type="search" placeholder="Search…" style="margin-bottom:4px;width:100%">':'')+'<button type="button" class="btn" data-clear style="padding:4px 7px;margin-bottom:4px">Clear selection</button><div data-values>'+opts+'</div></div></details></div>';
+  const opts=values.map(v=>'<label class="sq-option"><input type="checkbox" value="'+trendEscape(v)+'"><span>'+trendEscape(v)+'</span></label>').join('');
+  return '<div class="field"><label>'+trendEscape(label)+'</label><details id="'+id+'" class="floating-multi-picker filter-multi-picker"><summary>All '+trendEscape(label.toLowerCase())+'</summary><div class="sq-options">'+(searchable?'<input type="search" placeholder="Search…" aria-label="Search '+trendEscape(label.toLowerCase())+'">':'')+'<button type="button" class="btn" data-clear>Clear selection</button><div data-values>'+opts+'</div></div></details></div>';
 }
 function setupDefectMultiPicker(picker,label){
   const refresh=()=>{
@@ -4126,7 +4133,17 @@ function squaringDateAgo(n){
   const get=t=>Number(parts.find(p=>p.type===t).value);
   return new Date(Date.UTC(get('year'),get('month')-1,get('day')-n)).toISOString().slice(0,10);
 }
-document.addEventListener('click',e=>{const picker=document.getElementById('aiSquaringPicker');if(picker?.open&&!picker.contains(e.target))picker.open=false;});
+// Keep only the interacted checkbox menu open; outside clicks collapse floating popups.
+document.addEventListener('click',e=>{
+  document.querySelectorAll('details.floating-multi-picker[open]').forEach(picker=>{
+    if(!picker.contains(e.target))picker.open=false;
+  });
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  const picker=e.target.closest?.('details.floating-multi-picker[open]');
+  if(picker){e.preventDefault();picker.open=false;picker.querySelector('summary').focus();}
+});
 function renderAISquaringSetup(){
   const body=document.getElementById('aiResultBody');
   body.innerHTML=`
@@ -4136,7 +4153,7 @@ function renderAISquaringSetup(){
       <div class="field"><label for="aiSquaringLine">Sorting Line</label><select id="aiSquaringLine"><option value="">All Sorting Lines</option><option>SL05</option><option>SL06</option><option>SL07</option></select></div>
       <div class="field"><label for="aiSquaringGrade">Defect impact</label><select id="aiSquaringGrade"><option value="total">C Grade + Damage</option><option value="c">C Grade only</option><option value="dam">Damage only</option><option value="separate">C Grade &amp; Damage (Separate Lines)</option></select></div>
       <div class="field ai-defect-picker-field"><label>Additional defects</label>
-        <details id="aiSquaringPicker"><summary id="aiSquaringSelected">Select defects (optional)</summary><div class="sq-options">${SQUARING_ITEMS.map((item,i)=>`<label class="sq-option"><input type="checkbox" value="${i}"><span>${item.label}</span></label>`).join('')}<div style="padding:8px;border-top:1px solid var(--panel-line)"><label for="aiSquaringDisplay">Display selected defects</label><select id="aiSquaringDisplay"><option value="individual">Individual Defects</option><option value="combined">Combined Defects</option><option value="both">Both</option></select></div></div></details>
+        <details id="aiSquaringPicker" class="floating-multi-picker"><summary id="aiSquaringSelected">Select defects (optional)</summary><div class="sq-options">${SQUARING_ITEMS.map((item,i)=>`<label class="sq-option"><input type="checkbox" value="${i}"><span>${item.label}</span></label>`).join('')}<div style="padding:8px;border-top:1px solid var(--panel-line)"><label for="aiSquaringDisplay">Display selected defects</label><select id="aiSquaringDisplay"><option value="individual">Individual Defects</option><option value="combined">Combined Defects</option><option value="both">Both</option></select></div></div></details>
       </div>
       <button class="btn primary" id="aiSquaringShow" style="grid-column:1/-1;justify-self:start;">Show Chart</button>
     </div>
