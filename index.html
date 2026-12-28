@@ -578,7 +578,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V28.12.26c<br><span id="clock"></span><br>
+    EST. 01.08.26 · V28.12.26d<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -3809,27 +3809,28 @@ function trendDailyRecords(records,dates){
     return {date,production:a.grand,items:new Map(a.paretoItems.map(i=>[i.name,i]))};
   });
 }
-function trendAboveStandard(daily,groups){
-  const eligible=daily.filter(d=>d.production>0).slice(-3);
-  if(eligible.length<3)return [];
-  return groups.map(group=>{
+// Individual defect comparison: inherit the applicable RCL family standard,
+// but never add other members to the measured defect or chart.
+function trendAboveStandard(daily,groups,monthlyAggregate){
+  if(!(monthlyAggregate.grand>0))return [];
+  const standards=new Map(groups.flatMap(group=>group.members.map(name=>[name,group.std])));
+  return monthlyAggregate.paretoItems.flatMap(item=>{
+    const std=standards.get(item.name);
+    if(!Number.isFinite(std))return [];
+    const avg=100*((item.cPct||0)+(item.damPct||0));
+    if(!(avg>std+1e-9))return [];
     const points=daily.map(day=>{
-      const value=day.production>0?100*group.members.reduce((sum,n)=>{const i=day.items.get(n);return sum+(i?.cPct||0)+(i?.damPct||0);},0):null;
-      return {date:day.date,value,production:day.production};
+      const recorded=day.items.get(item.name);
+      return {date:day.date,value:day.production>0?100*((recorded?.cPct||0)+(recorded?.damPct||0)):null};
     });
-    const recent=points.filter(p=>p.production>0).slice(-3);
-    const threshold=group.std===0?0.1:group.std;
-    // A zero-STD group needs three material readings, not an isolated small spike.
-    const warning=recent.every(p=>group.std===0?p.value>=threshold-1e-9:p.value>threshold+1e-9);
-    const avg=recent.reduce((a,p)=>a+p.value*p.production,0)/recent.reduce((a,p)=>a+p.production,0);
-    return {...group,points,recent,warning,avg};
-  }).filter(x=>x.warning).sort((a,b)=>(b.avg-b.std)-(a.avg-a.std));
+    return [{name:item.name,std,avg,points}];
+  }).sort((a,b)=>(b.avg-b.std)-(a.avg-a.std)||b.avg-a.avg||a.name.localeCompare(b.name));
 }
 async function renderAIRecurringResult(){
   const body=document.getElementById('aiResultBody');
-  const dates=Array.from({length:30},(_,i)=>squaringDateAgo(30-i));
-  const from=dates[0],to=dates[29];
-  body.innerHTML='<div id="trendRoot"><div class="ai-summary-line">Last 30 completed days · C Grade + Damage · Sorter production</div><div id="trendFilters" class="ai-defect-controls"></div><button class="btn primary" type="button" id="trendRun">Run analysis</button> <button type="button" class="btn" id="trendReset">All factory</button><div id="trendOutput" style="margin-top:16px"><div class="ai-loading">Loading saved records…</div></div></div>';
+  const to=squaringDateAgo(0),from=to.slice(0,8)+'01';
+  const dates=Array.from({length:Number(to.slice(-2))},(_,i)=>to.slice(0,8)+String(i+1).padStart(2,'0'));
+  body.innerHTML='<div id="trendRoot"><div class="ai-summary-line">Current month · Individual defects · C Grade + Damage · Sorter production</div><div id="trendFilters" class="ai-defect-controls"></div><button class="btn primary" type="button" id="trendRun">Run analysis</button> <button type="button" class="btn" id="trendReset">All factory</button><div id="trendOutput" style="margin-top:16px"><div class="ai-loading">Loading saved records…</div></div></div>';
   const root=body.querySelector('#trendRoot'),output=root.querySelector('#trendOutput'),filterHost=root.querySelector('#trendFilters');
   let records;
   try{records=await getAIRecordsInRange(from,to);}catch(e){if(root.isConnected)output.textContent='Unable to load saved records. Please try again.';return;}
@@ -3845,20 +3846,19 @@ async function renderAIRecurringResult(){
     const filters=Object.fromEntries(fields.map(([key])=>[key,pickedDefectValues(root.querySelector('#trend_'+key))]));
     const selected=filterTrendRecords(records,filters);
     const daily=trendDailyRecords(selected,dates);
-    const valid=daily.filter(p=>p.production>0);
-    if(valid.length<3){output.textContent='Insufficient production: at least 3 production days are needed for these filters.';return;}
+    const monthlyAggregate=aggregateRecords(selected,'sorter');
+    if(!(monthlyAggregate.grand>0)){output.textContent='No sorter production recorded this month for the selected filters.';return;}
     let standards;
     try{standards=await getRCLStandards();}catch(e){if(root.isConnected&&rid===request)output.textContent='Unable to read standards. '+e.message;return;}
     if(!root.isConnected||rid!==request)return;
-    const alerts=trendAboveStandard(daily,standards.groups);
-    const last=valid.slice(-3);
+    const alerts=trendAboveStandard(daily,standards.groups,monthlyAggregate);
     const note=standards.source==='initial'?'<div class="ai-summary-line" style="color:#a16207">Using last confirmed standards. Live Google Sheet standards require the Apps Script endpoint update.</div>':'';
-    output.innerHTML=note+'<div class="ai-summary-line">Checked '+last.map(p=>formatDateDMY(p.date)).join(', ')+' · '+alerts.length+' defect trend(s) above STD for all three production days.</div>';
-    if(!alerts.length){output.innerHTML+='<div class="ai-summary-line">No sustained above-standard defects for the selected filters.</div>';return;}
+    output.innerHTML=note+'<div class="ai-summary-line">'+formatDateDMY(from)+' – '+formatDateDMY(to)+' · '+alerts.length+' individual defect(s) with month-to-date average above STD.</div>';
+    if(!alerts.length){output.innerHTML+='<div class="ai-summary-line">No individual defect has a month-to-date average above STD for the selected filters.</div>';return;}
     alerts.forEach((row,i)=>{
       const section=document.createElement('div');
       section.style.cssText='margin:20px 0 28px;border-top:1px solid var(--panel-line);padding-top:12px';
-      const heading=document.createElement('h3');heading.textContent=row.members.join(' + ');heading.style.fontSize='15px';
+      const heading=document.createElement('h3');heading.textContent=row.name+' — MTD: '+row.avg.toFixed(3).replace(/0$/,'')+'% · STD: '+row.std.toFixed(2)+'%';heading.style.fontSize='15px';
       const box=document.createElement('div');box.className='chart-box';box.style.height='285px';
       const canvas=document.createElement('canvas');box.append(canvas);section.append(heading,box);output.append(section);
       aiEarlyWarningCharts.push(new Chart(canvas,{type:'line',data:{labels:row.points.map(p=>formatDateDMY(p.date)),datasets:[
