@@ -578,7 +578,7 @@
     </div>
   </div>
   <div class="header-meta">
-    EST. 01.08.26 · V28.12.26d<br><span id="clock"></span><br>
+    EST. 01.08.26 · V29.12.26<br><span id="clock"></span><br>
     <span id="userEmail" style="opacity:0.85;"></span> ·
     <a href="#" id="signOutLink" style="color:#fff; text-decoration:underline;">Sign out</a>
   </div>
@@ -3860,11 +3860,13 @@ async function renderAIRecurringResult(){
       section.style.cssText='margin:20px 0 28px;border-top:1px solid var(--panel-line);padding-top:12px';
       const heading=document.createElement('h3');heading.textContent=row.name+' — MTD: '+row.avg.toFixed(3).replace(/0$/,'')+'% · STD: '+row.std.toFixed(2)+'%';heading.style.fontSize='15px';
       const box=document.createElement('div');box.className='chart-box';box.style.height='285px';
-      const canvas=document.createElement('canvas');box.append(canvas);section.append(heading,box);output.append(section);
+      const canvas=document.createElement('canvas');box.append(canvas);
+      const legend=document.createElement('div');legend.dataset.lineLegend='true';legend.style.cssText='display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 10px;margin-top:8px';
+      section.append(heading,box,legend);output.append(section);
       aiEarlyWarningCharts.push(new Chart(canvas,{type:'line',data:{labels:row.points.map(p=>formatDateDMY(p.date)),datasets:[
         {label:'C Grade + Damage %',data:row.points.map(p=>p.value),borderColor:'#087f8c',backgroundColor:'#087f8c',tension:0,pointRadius:3,spanGaps:false},
         {label:'STD '+row.std.toFixed(2)+'%',data:row.points.map(()=>row.std),borderColor:'#dc2626',backgroundColor:'#dc2626',borderDash:[6,4],pointRadius:0,borderWidth:2}
-      ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom'},datalabels:{display:false}},scales:{y:{beginAtZero:true,ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10}}}}}));
+      ]},plugins:[squaringLegendPlugin],options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},datalabels:{display:false}},scales:{y:{beginAtZero:true,ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10}}}}}));
     });
   };
   root.querySelector('#trendRun').addEventListener('click',show);
@@ -4205,7 +4207,7 @@ function squaringDatasets(daily,selected,grade,display='individual'){
 // HTML legend: reproduce the actual line dash and point marker for each series.
 const squaringLegendPlugin={id:'squaringHtmlLegend',afterUpdate(chart){
   const legend=chart.canvas.parentElement.nextElementSibling;
-  if(!legend||!['aiSquaringLegend','aiVariationLegend'].includes(legend.id))return;
+  if(!legend||(!['aiSquaringLegend','aiVariationLegend'].includes(legend.id)&&legend.dataset.lineLegend!=='true'))return;
   legend.replaceChildren();
   const shapes={rectRounded:'<rect x="26" y="5" width="12" height="10" rx="3"/>',circle:'<circle cx="32" cy="10" r="4.5"/>',rect:'<rect x="27.5" y="5.5" width="9" height="9"/>',triangle:'<path d="M32 4 L38 15 L26 15 Z"/>',rectRot:'<path d="M32 4 L38 10 L32 16 L26 10 Z"/>',crossRot:'<path d="M28 6 L36 14 M36 6 L28 14" fill="none"/>',star:'<path d="M32 4 V16 M26 10 H38 M28 6 L36 14 M36 6 L28 14" fill="none"/>',cross:'<path d="M32 4 V16 M26 10 H38" fill="none"/>'};
   chart.data.datasets.forEach((ds,i)=>{
@@ -4214,7 +4216,7 @@ const squaringLegendPlugin={id:'squaringHtmlLegend',afterUpdate(chart){
     button.style.cssText='display:inline-flex;align-items:center;gap:6px;padding:5px 7px;border:0;background:transparent;color:var(--ink-soft);font:inherit;font-size:12px;cursor:pointer;max-width:100%;text-align:left;'+(visible?'':'opacity:.45;text-decoration:line-through;');
     const sample=document.createElementNS('http://www.w3.org/2000/svg','svg');
     sample.setAttribute('viewBox','0 0 64 20');sample.setAttribute('width','64');sample.setAttribute('height','20');sample.setAttribute('aria-hidden','true');sample.style.flexShrink='0';
-    sample.innerHTML=`<line x1="2" x2="62" y1="10" y2="10" stroke="${ds.borderColor}" stroke-width="${ds.borderWidth??chart.options.elements?.line?.borderWidth??3}" stroke-dasharray="${(ds.borderDash||[]).join(' ')}"/><g fill="${ds.borderColor}" stroke="${ds.borderColor}" stroke-width="1.5">${shapes[ds.pointStyle]||shapes.circle}</g>`;
+    sample.innerHTML=`<line x1="2" x2="62" y1="10" y2="10" stroke="${ds.borderColor}" stroke-width="${ds.borderWidth??chart.options.elements?.line?.borderWidth??3}" stroke-dasharray="${(ds.borderDash||[]).join(' ')}"/><g fill="${ds.borderColor}" stroke="${ds.borderColor}" stroke-width="1.5">${ds.pointRadius===0?'':(shapes[ds.pointStyle]||shapes.circle)}</g>`;
     const label=document.createElement('span');label.textContent=ds.label;
     button.append(sample,label);button.onclick=()=>{chart.setDatasetVisibility(i,!chart.isDatasetVisible(i));chart.update();};legend.append(button);
   });
